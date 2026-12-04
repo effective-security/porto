@@ -75,7 +75,12 @@ type Handle func(http.ResponseWriter, *http.Request, Params)
 // method and path twice panics, as does registering after Handler has been
 // served (httprouter is not safe for concurrent mutation). Before calling a
 // handle, the Router records its registered path with telemetry.SetRoute,
-// so request metrics are labelled by route template, not by URL path.
+// so request metrics are labelled by route template, not by URL path. The
+// Router cannot tell a parameter that selects one of a fixed set of
+// operations from one that carries data, so a handle registered on such a
+// path, like the protoc-gen-go-http handlers on "/pkg.Service/:action",
+// calls telemetry.SetRoute itself with the operation it serves, or with
+// telemetry.UnknownRoute for an undeclared one; the last call wins.
 type Router interface {
 	// Handler returns the http.Handler serving the registered routes,
 	// wrapped with CORS when the router was created with NewRouterWithCORS.

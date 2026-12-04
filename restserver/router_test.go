@@ -103,9 +103,13 @@ func Test_Router(t *testing.T) {
 }
 
 // Test_RouterRouteMetrics checks that request metrics behind the Router are
-// labelled by the registered route template, and that requests the Router
-// answers itself (not found, 405, redirects) are labelled unknown. It
-// installs a process-global metrics sink, so it must not run in parallel.
+// labelled by the registered route template, that requests the Router
+// answers itself (not found, 405, redirects) are labelled unknown, and that
+// a handle on a wildcard route that dispatches by path, as
+// protoc-gen-go-http handlers on "/pkg.Service/:action" do, replaces the
+// template with the operation it declares or with UnknownRoute, so the
+// template itself is never recorded. It installs a process-global metrics
+// sink, so it must not run in parallel.
 func Test_RouterRouteMetrics(t *testing.T) {
 	im := metrics.NewInmemSink(time.Minute, 5*time.Minute)
 	// Runtime metrics would add samples to the exact comparisons.
@@ -117,7 +121,24 @@ func Test_RouterRouteMetrics(t *testing.T) {
 	ok := func(w http.ResponseWriter, _ *http.Request, _ rest.Params) {
 		w.WriteHeader(http.StatusOK)
 	}
+	// dispatch selects an operation by the full path, like a generated
+	// protoc-gen-go-http handler: declared operations are recorded as the
+	// route, any other path as UnknownRoute.
+	declared := map[string]bool{
+		"/pb.Orgs/ListOrgs": true,
+		"/pb.Orgs/GetOrg":   true,
+	}
+	dispatch := func(w http.ResponseWriter, r *http.Request, _ rest.Params) {
+		if !declared[r.URL.Path] {
+			telemetry.SetRoute(r.Context(), telemetry.UnknownRoute)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		telemetry.SetRoute(r.Context(), r.URL.Path)
+		w.WriteHeader(http.StatusOK)
+	}
 	router := rest.NewRouter(notFoundHandler)
+	router.POST("/pb.Orgs/:action", dispatch)
 	router.GET("/v1/users/:id", ok)
 	router.DELETE("/v1/users/:id", ok)
 	router.GET("/v1/files/*path", ok)
@@ -139,6 +160,11 @@ func Test_RouterRouteMetrics(t *testing.T) {
 		{http.MethodPost, "/v1/users/4", http.StatusMethodNotAllowed},
 		{"FOO123", "/v1/users/5", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/v1/static/", http.StatusMovedPermanently},
+		{http.MethodPost, "/pb.Orgs/ListOrgs", http.StatusOK},
+		{http.MethodPost, "/pb.Orgs/ListOrgs", http.StatusOK},
+		{http.MethodPost, "/pb.Orgs/GetOrg", http.StatusOK},
+		{http.MethodPost, "/pb.Orgs/Undeclared", http.StatusNotFound},
+		{http.MethodPost, "/pb.Orgs/:action", http.StatusNotFound},
 	}
 	for _, tc := range tcases {
 		w := httptest.NewRecorder()
@@ -153,13 +179,16 @@ func Test_RouterRouteMetrics(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]int{
-		"routertest_http_requests_role;verb=GET;status=200;uri=/v1/users/:id;role=guest":    2,
-		"routertest_http_requests_role;verb=DELETE;status=200;uri=/v1/users/:id;role=guest": 1,
-		"routertest_http_requests_role;verb=GET;status=200;uri=/v1/files/*path;role=guest":  1,
-		"routertest_http_requests_role;verb=GET;status=200;uri=/v1/static;role=guest":       1,
-		"routertest_http_requests_role;verb=GET;status=404;uri=unknown;role=guest":          2,
-		"routertest_http_requests_role;verb=POST;status=405;uri=unknown;role=guest":         1,
-		"routertest_http_requests_role;verb=_OTHER;status=405;uri=unknown;role=guest":       1,
-		"routertest_http_requests_role;verb=GET;status=301;uri=unknown;role=guest":          1,
+		"routertest_http_requests_role;verb=GET;status=200;uri=/v1/users/:id;role=guest":      2,
+		"routertest_http_requests_role;verb=DELETE;status=200;uri=/v1/users/:id;role=guest":   1,
+		"routertest_http_requests_role;verb=GET;status=200;uri=/v1/files/*path;role=guest":    1,
+		"routertest_http_requests_role;verb=GET;status=200;uri=/v1/static;role=guest":         1,
+		"routertest_http_requests_role;verb=GET;status=404;uri=unknown;role=guest":            2,
+		"routertest_http_requests_role;verb=POST;status=200;uri=/pb.Orgs/ListOrgs;role=guest": 2,
+		"routertest_http_requests_role;verb=POST;status=200;uri=/pb.Orgs/GetOrg;role=guest":   1,
+		"routertest_http_requests_role;verb=POST;status=404;uri=unknown;role=guest":           2,
+		"routertest_http_requests_role;verb=POST;status=405;uri=unknown;role=guest":           1,
+		"routertest_http_requests_role;verb=_OTHER;status=405;uri=unknown;role=guest":         1,
+		"routertest_http_requests_role;verb=GET;status=301;uri=unknown;role=guest":            1,
 	}, counters)
 }
