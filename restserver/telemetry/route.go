@@ -58,8 +58,13 @@ func (l *requestLabels) callerRole(ctx context.Context) string {
 // recorded by NewRequestMetrics. The restserver Router calls it for every
 // matched route; custom routers behind NewRequestMetrics call it with ctx
 // from the request they dispatch. The pattern must come from the route
-// registration, never from the request, so that the label stays bounded.
+// registration or from a fixed set of operations the handler declares,
+// never unchecked from the request, so that the label stays bounded.
 // The last call wins; without an enclosing NewRequestMetrics it is a no-op.
+// A handler on a wildcard route that dispatches by path (for example
+// "/pkg.Service/:action") may therefore replace the template recorded by
+// the router: with the request path once it has matched it against the
+// operations it declares, or with UnknownRoute when it matches none.
 func SetRoute(ctx context.Context, pattern string) {
 	if l, ok := ctx.Value(labelsKey{}).(*requestLabels); ok {
 		l.route.Store(&pattern)
