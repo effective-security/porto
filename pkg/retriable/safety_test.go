@@ -19,7 +19,7 @@ import (
 
 	"github.com/effective-security/porto/gserver/credentials"
 	"github.com/effective-security/porto/xhttp/header"
-	"github.com/effective-security/xpki/jwt/dpop"
+	"github.com/effective-security/xpki/v2/jwt/dpop"
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -313,6 +313,45 @@ func TestDPoPProofWithMLDSAKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, proof.Signatures, 1)
 	assert.Equal(t, string(jose.MLDSA65), proof.Signatures[0].Header.Algorithm)
+}
+
+// TestDPoPProofCanceledContext checks that the DPoP proof is signed under the
+// request context (xpki v2 cryptoprov.SignContext): a canceled request fails
+// before it is sent, with an error that matches context.Canceled.
+func TestDPoPProofCanceledContext(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+	}))
+	defer server.Close()
+
+	storage := NewStorage(t.TempDir())
+	key, err := dpop.GenerateKey("")
+	require.NoError(t, err)
+	_, err = storage.SaveKey(key)
+	require.NoError(t, err)
+	token := url.Values{
+		"access_token": {"test-token"},
+		"dpop_jkt":     {key.KeyID},
+	}
+	_, err = storage.SaveAuthToken(token.Encode())
+	require.NoError(t, err)
+
+	client, err := New(ClientConfig{Host: server.URL})
+	require.NoError(t, err)
+	client.WithTransport(server.Client().Transport).WithStorage(storage)
+	require.NoError(t, client.SetAuthorization())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, server.URL+"/", nil).WithContext(ctx)
+	resp, err := client.Do(req)
+	assert.Nil(t, resp)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorContains(t, err, "failed to sign DPoP")
+	assert.Equal(t, int32(0), calls.Load())
 }
 
 func TestDPoPRequiresSigner(t *testing.T) {

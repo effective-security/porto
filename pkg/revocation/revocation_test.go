@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/effective-security/porto/pkg/cache"
-	"github.com/effective-security/xpki/jwt"
+	"github.com/effective-security/xpki/v2/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

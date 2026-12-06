@@ -2,11 +2,11 @@
 // It implements jwt.Revocation interface and uses a cache.Provider to store the revoked tokens.
 // Example:
 //
-//	func provideJwt(cfg *config.Configuration, dp dataprotection.Provider, cache cache.Provider) (jwt.Parser, jwt.Signer, error) {
+//	func provideJwt(ctx context.Context, cfg *config.Configuration, dp dataprotection.Provider, cache cache.Provider) (jwt.Parser, jwt.Signer, error) {
 //		var provider jwt.Provider
 //		var err error
 //		if cfg.Auth.JWT != "" {
-//			provider, err = jwt.LoadProvider(cfg.Auth.JWT, nil)
+//			provider, err = jwt.LoadProvider(ctx, cfg.Auth.JWT, nil)
 //			if err != nil {
 //				return nil, nil, err
 //			}

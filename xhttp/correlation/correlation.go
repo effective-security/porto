@@ -10,7 +10,7 @@ import (
 	"github.com/effective-security/porto/xhttp/header"
 	"github.com/effective-security/x/slices"
 	"github.com/effective-security/xlog"
-	"github.com/effective-security/xpki/certutil"
+	"github.com/effective-security/xpki/v2/certutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"

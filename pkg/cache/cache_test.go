@@ -18,7 +18,7 @@ import (
 	"github.com/effective-security/porto/gserver"
 	"github.com/effective-security/porto/pkg/cache"
 	"github.com/effective-security/porto/tests/testutils"
-	"github.com/effective-security/xpki/certutil"
+	"github.com/effective-security/xpki/v2/certutil"
 	"github.com/moby/moby/api/types/container"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"

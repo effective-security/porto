@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/effective-security/porto/pkg/tlsconfig"
-	"github.com/effective-security/xpki/testca"
+	"github.com/effective-security/xpki/v2/testca"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

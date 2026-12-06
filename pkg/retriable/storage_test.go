@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/effective-security/porto/pkg/retriable"
-	"github.com/effective-security/xpki/jwt/dpop"
+	"github.com/effective-security/xpki/v2/jwt/dpop"
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

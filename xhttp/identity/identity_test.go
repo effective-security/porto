@@ -11,7 +11,7 @@ import (
 
 	"github.com/effective-security/porto/xhttp/correlation"
 	"github.com/effective-security/x/netutil"
-	"github.com/effective-security/xpki/jwt"
+	"github.com/effective-security/xpki/v2/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

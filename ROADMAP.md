@@ -86,22 +86,10 @@ listeners serve gRPC through `http.Server` (item 12), whose limit is
 `gserver.Config`, before grpc-go flips the default, and a matching client
 limit in `rpcclient.Config` for large response headers.
 
-## 15. Move to xpki v2
+## 15. Adopt the xpki v2 DPoP options
 
-xpki v2 (module `github.com/effective-security/xpki/v2`, see its
-`Documentation/RELEASE_NOTES_2.0.md`) asks porto to move first: porto's
-exported API uses xpki types (`jwt.Parser`, `jwt.Signer`, `jwt.MapClaims`
-and `jwt.Revocation` in `gserver`, `gserver/roles`, `xhttp/identity`,
-`pkg/revocation` and `tests/mockappcontainer`; `dpop.Signer` in
-`gserver/credentials`), so an application moves all of its xpki imports in
-the release in which it takes the porto built on v2. Checked on 2026-11-23
-against v2.0.330 in a scratch worktree: rewriting the imports was enough,
-`go build`, `go vet` and `go test -short ./...` pass (with the
-`TestNewKeyInfo` fix of the 1.1 release notes); the Redis-backed tests were
-not run. No logger namespace string names an xpki path. Decide the porto
-version that takes it, since it breaks every consumer's build.
-
-After the move, porto can adopt the v2 DPoP options, which item 11 needs:
+porto moved to xpki v2 (`github.com/effective-security/xpki/v2` v2.0.334;
+see `Documentation/RELEASE_NOTES.md`). It can now adopt the v2 DPoP options, which item 11 needs:
 `dpop.NewSharedReplayCache` over a `ReplayStore` (one `SET NX PX`, which
 `pkg/redisclient` can provide) for replay detection across `gserver`
 instances, and server nonces (`VerifyConfig.NonceSource`), which require

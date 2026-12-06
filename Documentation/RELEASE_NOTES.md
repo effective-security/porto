@@ -46,6 +46,41 @@
   `COUNT 1000` per call, until the iteration ends. A failed page fails
   the reload and keeps the previous snapshot, as a failed `KEYS` did.
 
+## Breaking changes (xpki v2)
+
+porto now depends on `github.com/effective-security/xpki/v2` v2.0.334
+(was `github.com/effective-security/xpki` v1.1.322); see xpki's
+`Documentation/RELEASE_NOTES_2.0.md`. porto's own API is unchanged apart
+from the xpki import path of the types it exposes.
+
+- **Consumers move all their xpki imports to v2 with this release.**
+  porto's exported API uses xpki types: `jwt.Parser`, `jwt.Signer`,
+  `jwt.MapClaims` and `jwt.Revocation` in `gserver`, `gserver/roles`,
+  `xhttp/identity`, `pkg/revocation` and `tests/mockappcontainer`, and
+  `dpop.Signer` in `gserver/credentials`. v1 and v2 types are different
+  types: code that passes a v1 value does not compile, and `gserver`, which
+  resolves `jwt.Parser` from its dig container by type, does not find a v1
+  parser an application provided (a runtime error, not a build error).
+  Rewrite the imports as xpki's release notes say
+  (`s#"github.com/effective-security/xpki/#"github.com/effective-security/xpki/v2/#`),
+  then fix the v2 API changes the compiler reports, for example
+  `jwt.NewProvider(ctx, cfg, crypto)` and `jwt.LoadProvider(ctx, file, crypto)`.
+- **DPoP proofs are signed under the request context.** xpki v2 signs
+  through `cryptoprov.SignContext`, which checks the context first.
+  `retriable.Client.Do` signs with the request context and
+  `gserver/credentials` `GetRequestMetadata` with the RPC context, so a
+  canceled or expired context now fails at signing, before the request is
+  sent: `Client.Do` returns `failed to sign DPoP: context canceled` (still
+  `errors.Is(err, context.Canceled)`) where it returned the transport's
+  context error. A KMS or PKCS#11 DPoP key is bounded by the same context.
+- **JWKS keys expire.** A `jwt.Parser` an application builds with
+  `jwt.NewParser` and a `jwks_uri` fetches the document again when its cache
+  lifetime ends (1 hour at most by default) and stops accepting keys the
+  issuer removed; when the endpoint cannot be reached it keeps the expired
+  keys for 24 hours, then rejects every token until a fetch succeeds. A
+  service that cannot reach its `jwks_uri` that often sets
+  `jwks_client.max_cache_ttl` and `stale_if_error`, or a static `jwks`.
+
 ## Breaking changes (log fields and metric labels)
 
 Log lines now use one name for each value: `remote` for the resolved
