@@ -16,7 +16,7 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/effective-security/porto/gserver"
 	"github.com/effective-security/porto/pkg/redisclient"
-	"github.com/effective-security/xpki/testca"
+	"github.com/effective-security/xpki/v2/testca"
 	"github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/maintnotifications"
 	"github.com/stretchr/testify/assert"

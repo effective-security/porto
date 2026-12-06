@@ -8,7 +8,7 @@ import (
 	"cmp"
 
 	"github.com/effective-security/x/netutil"
-	"github.com/effective-security/xpki/jwt"
+	"github.com/effective-security/xpki/v2/jwt"
 )
 
 // GuestRoleName is default role name for guest

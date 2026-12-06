@@ -17,7 +17,7 @@ import (
 	"github.com/effective-security/porto/xhttp/identity"
 	"github.com/effective-security/x/netutil"
 	"github.com/effective-security/xlog"
-	"github.com/effective-security/xpki/jwt"
+	"github.com/effective-security/xpki/v2/jwt"
 	"go.uber.org/dig"
 	"google.golang.org/grpc"
 )

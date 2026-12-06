@@ -29,7 +29,7 @@ import (
 	"github.com/effective-security/x/netutil"
 	"github.com/effective-security/x/slices"
 	"github.com/effective-security/xlog"
-	"github.com/effective-security/xpki/jwt/dpop"
+	"github.com/effective-security/xpki/v2/jwt/dpop"
 )
 
 var logger = xlog.NewPackageLogger("github.com/effective-security/porto/pkg", "retriable")

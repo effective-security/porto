@@ -13,8 +13,8 @@ import (
 	"github.com/effective-security/porto/pkg/tlsconfig"
 	"github.com/effective-security/x/guid"
 	"github.com/effective-security/xlog"
-	"github.com/effective-security/xpki/certutil"
-	"github.com/effective-security/xpki/testca"
+	"github.com/effective-security/xpki/v2/certutil"
+	"github.com/effective-security/xpki/v2/testca"
 	"github.com/stretchr/testify/suite"
 )
 

@@ -12,7 +12,7 @@ import (
 	"github.com/effective-security/porto/xhttp/header"
 	"github.com/effective-security/x/fileutil/resolve"
 	"github.com/effective-security/xlog"
-	"github.com/effective-security/xpki/jwt/dpop"
+	"github.com/effective-security/xpki/v2/jwt/dpop"
 	"gopkg.in/yaml.v3"
 )
 
