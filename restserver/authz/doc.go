@@ -14,6 +14,11 @@
 // allows barry access to /foo/bar but not to /foo, and bob to /foo but not
 // to /foo/bar.
 //
+// An escaped slash (%2F) in an HTTP request gives its path two readings:
+// "/foo%2Fbar" is one segment for http.ServeMux and /foo/bar for httprouter.
+// The rules of both readings must allow the request, so with only
+// AllowAny("/foo") a guest can get "/foo/a%2Fb" but not "/foo%2Fbar".
+//
 // AllowAny("/foo") allows any request (including guests) access to /foo.
 // AllowAnyExact("/") allows any request access to that path alone: the
 // comparison is literal, so "/foo" does not cover "/foo/" or "/foo/bar", and

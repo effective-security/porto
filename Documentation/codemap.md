@@ -394,14 +394,15 @@ Entry points: `New(*Config)` parsing `allow` entries `"/path:role1,role2"`; `All
 
 Invariants:
 
-- `AllowAnyExact` (`allow_any_exact`) allows anyone exactly one path: the comparison is literal (`/foo` does not match `/foo/`) and by segment for HTTP (`hasEscapedSlash`: `/a%2Fb` does not match `/a/b`, while prefix rules see the decoded path, P-107), it is checked before the tree and kept outside it (`Provider.exact`), so it beats a rule for the same path or a parent and children keep their rules. It applies to HTTP and gRPC and is enough by itself to turn `gserver` authorization on. A path without a leading `/` is an error of `New` and a panic of the method.
+- `AllowAnyExact` (`allow_any_exact`) allows anyone exactly one path: the comparison is literal (`/foo` does not match `/foo/`) and by segment for HTTP (`/a%2Fb` does not match `/a/b`), it is checked before the tree and kept outside it (`Provider.exact`), so it beats a rule for the same path or a parent and children keep their rules. It applies to HTTP and gRPC and is enough by itself to turn `gserver` authorization on. A path without a leading `/` is an error of `New` and a panic of the method.
 - Paths must start with `/` or `walkPath` panics; match is by whole segment on the deepest configured node; `AllowAny` beats roles; `guest` and empty roles are never allowed by `Allow`/`AllowAnyRole`.
+- An HTTP path with an escaped slash has two readings, by decoded path (`httprouter`, so both porto servers) and by segment (`http.ServeMux`); the prefix rules of both must allow it, whatever the delegate is. `escapedSlashParent` finds the path whose rule decides the second reading, and `isAllowed` logs one line with the decoded path and the node that decided. Never match by segment alone: `/admin%2Fusers` would skip the rule of `/admin` and still reach its `httprouter` handler.
 - `NewHandler` snapshots through `Clone`; interceptors use the live provider. An empty tree denies everything.
 - Every method is checked, including `OPTIONS` and CORS preflights: the preflight headers are caller-controlled, so a CORS middleware that answers preflights must run outside the authz handler (`restserver.NewMux` and `gserver` do; custom muxes must too). With `OptionsPassthrough`, `OPTIONS` requests reach authz and need a permitted role. Denial (`denied`) is `httperror.Unauthorized` (401 / `codes.Unauthenticated`) for an empty or `guest` role and `httperror.Forbidden` (403 / `codes.PermissionDenied`) for any other role; the message is `<role> role not allowed` (an empty role is reported as `guest`), the request ID is carried in `request_id`, and the HTTP handler writes the error from `checkAccess` as is (no double wrapping).
 - Mutators are unsynchronized: configure before serving.
 - Config tags: `allow`, `allow_any`, `allow_any_exact`, `allow_any_role`, `log_allowed_any`, `log_allowed`, `log_denied`, `log_level`, `logger_skip_paths[{path,agent}]`.
 
-Tests: `authz_test.go` — tree walk, YAML load, handler and interceptor allow/deny with `identity.WithTestIdentity`.
+Tests: `authz_test.go` — tree walk, YAML load, handler and interceptor allow/deny with `identity.WithTestIdentity`; `TestConfig_PrefixRulesEscapedSlash` sends escaped slashes through an `http.ServeMux` and an `httprouter` delegate.
 
 ### github.com/effective-security/porto/restserver/ready
 

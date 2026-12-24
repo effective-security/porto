@@ -19,21 +19,13 @@ Line numbers may drift; the symbol name is the stable reference.
 
 ## Index
 
-| ID | Type | Severity | Where | Summary |
-| --- | --- | --- | --- | --- |
-| P-107 | security | MEDIUM | `restserver/authz` `checkAccess` | Prefix rules match the decoded path, so an escaped slash can select another handler |
+No open findings.
 
-### P-107: prefix rules and escaped slashes
+When you add one, use a table with the columns ID, Type, Severity, Where and
+Summary, and a section per ID for the details.
 
-`Provider.NewHandler` matches `allow`, `allow_any` and `allow_any_role`
-against `r.URL.Path`, which is decoded. A delegate that splits the escaped
-path, as `http.ServeMux` does, sees `/docs%2Findex` as one segment and serves
-it with the handler of `/{id}`, while the rule of `/docs` decides the access.
-`restserver` and `gserver` route on the decoded path (`httprouter`) and are
-not affected. `allow_any_exact` compares segments and is not affected either.
-Matching prefix rules by segment changes which rule applies to such requests,
-so it needs a compatibility decision and a release note.
-
-The other items P-076 and P-093–P-104 were resolved
-in batches B33–B37; public behavior changes and migration notes are in
+P-107 is resolved; its behavior change is in
+[the current release notes](Documentation/RELEASE_NOTES.md). P-076 and
+P-093–P-104 were resolved in batches B33–B37; public behavior changes and
+migration notes are in
 [the 1.0 release notes](Documentation/RELEASE_NOTES_1.0.md).

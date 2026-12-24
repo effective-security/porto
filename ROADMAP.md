@@ -1,15 +1,21 @@
 # ROADMAP
 
-Larger changes that go beyond a single defect. Each item names the
-`FINDINGS.md` IDs it would retire. Order is a suggestion, not a commitment.
+Larger changes that go beyond a single defect. Defects are in
+[FINDINGS.md](FINDINGS.md); finished work is in
+[the release notes](Documentation/RELEASE_NOTES.md) and is removed from here.
 
-## 1. Trusted-proxy model for client-supplied headers
+| # | Item | Packages | Status |
+| --- | --- | --- | --- |
+| [4](#4-replace-archived-grpc-middleware) | Replace archived gRPC middleware | `gserver` | Planned |
+| [5](#5-race-detector-in-ci) | Race detector in CI | build | Partly done: the code passes `-race`, CI does not run it |
+| [12](#12-native-grpc-transport-on-tls-listeners) | Native gRPC transport on TLS listeners | `gserver` | Planned |
+| [13](#13-dual-certificates-for-the-post-quantum-transition) | Dual certificates for the post-quantum transition | `pkg/tlsconfig`, `pkg/transport` | On hold until a deployment needs both |
+| [14](#14-explicit-grpc-header-list-size-for-ml-dsa-credentials) | Explicit gRPC header list size for ML-DSA credentials | `gserver`, `pkg/rpcclient` | Planned, before grpc-go lowers its default |
+| [15](#15-dpop-server-nonces) | DPoP server nonces | `gserver/roles`, `gserver/credentials`, `pkg/retriable` | Planned, clients first |
 
-`xhttp/identity`, `restserver`, `gserver` and the tollbooth rate limiter all
-read `X-Forwarded-For`, `X-Real-Ip` and `X-Forwarded-Proto` from any client.
-Introduce one opt-in setting (a trusted proxy CIDR list, or a
-`TrustProxyHeaders` flag) shared by both servers, default off, and key the
-rate limiter on `RemoteAddr` unless it is set. Retires P-007, P-018.
+Status is one of **Planned**, **In progress**, **Partly done** or **On hold**.
+Numbers are referenced from code and release notes, so an item keeps its
+number and a gap means the item is finished. The next free number is 18.
 
 ## 4. Replace archived gRPC middleware
 
@@ -19,19 +25,14 @@ rate limiter on `RemoteAddr` unless it is set. Retires P-007, P-018.
 Prometheus metrics move to `go-grpc-middleware/v2/providers/prometheus`.
 Metric names may change, so this needs a compatibility note.
 
-## 5. Concurrency-safe `pkg/tasks` and `-race` in CI
+## 5. Race detector in CI
 
-`pkg/tasks` fails `go test -race`; `Makefile` has `-race` commented out.
-Guard task state with a mutex, fix `Stop`, then enable `RACE=true` in the
-CI `covtest` step so regressions are caught. Retires P-048, P-049, P-071.
-
-## 10. Coverage and untested packages
-
-B06 verification measured 83.5% coverage against a 90% gate. `pkg/crlcache`,
-`pkg/streamctx`, `metricskey` and `tests/testutils` have no dedicated
-tests; B06 added Prometheus lifecycle tests in `appinit.Metrics` and B21
-added `pkg/appinit/config` decoding tests; `gserver/roles` has no STS tests beyond
-URL validation. Retires P-035.
+`go test -race ./...` passes, `pkg/tasks` included, but CI does not run it,
+so a new race is found only by a local `make test RACE=true`. The `covtest`
+step cannot take `RACE=true` as it is: `.project/gomod-project.mk` sets
+`-covermode=count`, and `go test` accepts only `atomic` with `-race`. Change
+the mode, or add a separate `make test RACE=true` step to
+`.github/workflows/unittest.yml`, and update the note in `AGENTS.md`.
 
 ## 12. Native gRPC transport on TLS listeners
 
@@ -57,7 +58,7 @@ time. A second `CertFile`/`KeyFile` pair in `transport.TLSInfo`, selected in
 `GetCertificate` with `tls.ClientHelloInfo.SupportsCertificate`, would allow
 that, with a second `KeypairReloader` and the same expiry rules. Clients
 (`pkg/retriable`, `pkg/redisclient`) have the same single pair for mutual
-TLS. Not planned until a deployment needs both.
+TLS.
 
 ## 14. Explicit gRPC header list size for ML-DSA credentials
 
@@ -66,12 +67,13 @@ each with ML-DSA-44 and 11 KB each with ML-DSA-87 (xpki v1.1.322; see the
 1.1 release notes). `gserver` and `pkg/rpcclient` set no
 `grpc.MaxHeaderListSize` / `grpc.WithMaxHeaderListSize`, so they rely on
 grpc-go's default, 16 MiB today. grpc-go plans to lower it to 8 KB
-(`GRPC_GO_EXPERIMENTAL_ENABLE_8KB_DEFAULT_HEADER_LIST_SIZE`, off by default
-in v1.86.0-dev), and its client already logs a WARNING for a call whose
-headers exceed 8 KB when the server announces a limit. With the 8 KB
-default a native `grpc.Server` (the `gserver` plaintext listeners, or a
-grpc-go server that `rpcclient` calls) rejects every ML-DSA DPoP call; TLS
-listeners serve gRPC through `http.Server` (item 12), whose limit is
+(`GRPC_GO_EXPERIMENTAL_ENABLE_8KB_DEFAULT_HEADER_LIST_SIZE`). It announced
+the change for v1.82.0, but the v1.88.0-dev that porto uses still has it off
+by default. Its client already logs a WARNING for a call whose headers exceed
+8 KB when the server announces a limit. With the 8 KB default a native
+`grpc.Server` (the `gserver` plaintext listeners, or a grpc-go server that
+`rpcclient` calls) rejects every ML-DSA DPoP call; TLS listeners serve gRPC
+through `http.Server` (item 12), whose limit is
 `MaxHeaderBytes` (1 MiB). Set an explicit server limit, configurable in
 `gserver.Config`, before grpc-go flips the default, and a matching client
 limit in `rpcclient.Config` for large response headers.

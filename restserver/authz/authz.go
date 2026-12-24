@@ -2,6 +2,7 @@ package authz
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -27,6 +28,9 @@ var logger = xlog.NewPackageLogger("github.com/effective-security/porto/restserv
 
 // msgRoleNotAllowed formats the denial message with the caller's role.
 const msgRoleNotAllowed = "%s role not allowed"
+
+// escapedSlash is a slash inside a path segment, in upper case.
+const escapedSlash = "%2F"
 
 var (
 	// ErrNoRoleMapperSpecified can't call NewHandler before you've set the RoleMapper function
@@ -407,16 +411,28 @@ func (c *Provider) walkPath(path string, create bool) *pathNode {
 	return currentNode
 }
 
-// hasEscapedSlash returns true if a segment of the request path contains a
-// slash. The decoded path of such a request reads like one with more
-// segments, which a router that splits the escaped path, as http.ServeMux
-// does, sends to another handler.
-func hasEscapedSlash(u *url.URL) bool {
-	return strings.Count(u.EscapedPath(), "/") != strings.Count(u.Path, "/")
+// escapedSlashParent returns the decoded path up to the first segment that
+// contains an escaped slash, or an empty string when there is none:
+// "/docs/" for "/docs/a%2Fb/c". No rule can name a segment with a slash, so
+// the rule of the parent decides for a router that splits the escaped path,
+// as http.ServeMux does.
+func escapedSlashParent(u *url.URL) string {
+	before, _, found := strings.Cut(strings.ToUpper(u.EscapedPath()), escapedSlash)
+	if !found {
+		return ""
+	}
+	// up to there, every slash of the decoded path is a separator
+	n := strings.Count(before, "/")
+	parent := strings.Join(strings.SplitAfterN(u.Path, "/", n+1)[:n], "")
+	return cmp.Or(parent, "/")
 }
 
-// isAllowed returns true if access to 'path' is allowed for the specified role.
-func (c *Provider) isAllowed(ctx context.Context, path, userAgent string, idn identity.Identity) bool {
+// isAllowed returns true if access to 'path' is allowed for the specified
+// role. 'parent' is empty unless the path was decoded from one with an
+// escaped slash, see escapedSlashParent. Such a path has two readings, and
+// which one selects the handler depends on the router, so the rules of both
+// must allow it. An exact rule names whole segments and does not apply to it.
+func (c *Provider) isAllowed(ctx context.Context, path, parent, userAgent string, idn identity.Identity) bool {
 	role := idn.Role()
 
 	if len(path) == 0 || path[0] != '/' {
@@ -429,8 +445,14 @@ func (c *Provider) isAllowed(ctx context.Context, path, userAgent string, idn id
 	}
 
 	node := c.walkPath(path, false)
-	_, allowAny := c.exact[path]
-	allowAny = allowAny || node.allowAny()
+	_, exact := c.exact[path]
+	if parent != "" {
+		exact = false
+		if n := c.walkPath(parent, false); !n.allowAny() && !n.allowRole(role) {
+			node = n
+		}
+	}
+	allowAny := exact || node.allowAny()
 	allowRole := false
 
 	if !allowAny {
@@ -483,14 +505,7 @@ func denied(ctx context.Context, role string) *httperror.Error {
 func (c *Provider) checkAccess(r *http.Request) error {
 	idn := c.requestRoleMapper(r)
 	ctx := r.Context()
-	if len(c.exact) > 0 && hasEscapedSlash(r.URL) {
-		// an exact rule names whole segments, so none applies; the prefix
-		// rules see the decoded path (P-107)
-		prefixOnly := *c
-		prefixOnly.exact = nil
-		c = &prefixOnly
-	}
-	if !c.isAllowed(ctx, r.URL.Path, r.UserAgent(), idn) {
+	if !c.isAllowed(ctx, r.URL.Path, escapedSlashParent(r.URL), r.UserAgent(), idn) {
 		return denied(ctx, idn.Role())
 	}
 
@@ -503,7 +518,9 @@ func (c *Provider) checkAccess(r *http.Request) error {
 // handlers. The handler maps the request to an identity via the role mapper,
 // checks r.URL.Path against the tree and either writes a JSON denial (401
 // unauthorized for a guest or empty role, 403 forbidden for any other role)
-// or passes the request to delegate. OPTIONS requests, including CORS
+// or passes the request to delegate. A path with an escaped slash must be
+// allowed both decoded and by the segments it was sent with, because the
+// delegate may route on either. OPTIONS requests, including CORS
 // preflights, are authorized like any other method; a CORS middleware that
 // answers preflights must run before this handler. It returns
 // ErrNoRoleMapperSpecified or ErrNoPathsConfigured when the Provider is not
@@ -547,7 +564,7 @@ func (c *Provider) NewUnaryInterceptor() grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		idn := c.grpcRoleMapper(ctx)
 		userAgent := headerFromContext(ctx, "user-agent")
-		if !c.isAllowed(ctx, info.FullMethod, userAgent, idn) {
+		if !c.isAllowed(ctx, info.FullMethod, "", userAgent, idn) {
 			return nil, denied(ctx, idn.Role())
 		}
 
@@ -562,7 +579,7 @@ func (c *Provider) NewStreamServerInterceptor() grpc.StreamServerInterceptor {
 		ctx := ss.Context()
 		idn := c.grpcRoleMapper(ctx)
 		userAgent := headerFromContext(ctx, "user-agent")
-		if !c.isAllowed(ctx, info.FullMethod, userAgent, idn) {
+		if !c.isAllowed(ctx, info.FullMethod, "", userAgent, idn) {
 			return denied(ctx, idn.Role())
 		}
 
