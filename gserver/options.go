@@ -3,6 +3,7 @@ package gserver
 import (
 	"net/http"
 
+	"github.com/effective-security/xpki/v2/jwt/dpop"
 	"google.golang.org/grpc"
 )
 
@@ -56,12 +57,28 @@ func MaxSendMsgSize(size int) Option {
 	})
 }
 
+// WithDPoPReplayCache refuses a DPoP proof that was used before, over REST,
+// gRPC and gRPC-Web; see roles.WithReplayCache. Every instance of a server
+// needs a cache over the same store, which a cache.Provider over Redis is:
+//
+//	replay, err := dpop.NewSharedReplayCache(cacheProvider, dpop.SharedReplayCacheConfig{})
+//
+// A proof is refused when the store fails. Without this option, or with a
+// nil cache, a proof can be replayed while it is valid (about 10 minutes).
+func WithDPoPReplayCache(cache dpop.ReplayCache) Option {
+	return newFuncOption(func(o *options) {
+		o.dpopReplayCache = cache
+	})
+}
+
 type options struct {
 	handlers       []Middleware
 	unary          []grpc.UnaryServerInterceptor
 	stream         []grpc.StreamServerInterceptor
 	maxRecvMsgSize int
 	maxSendMsgSize int
+	// dpopReplayCache records the accepted DPoP proofs
+	dpopReplayCache dpop.ReplayCache
 }
 
 type funcOption struct {

@@ -103,13 +103,13 @@ Without a nested handler, or when the request never reached it, the role is the 
 A request whose handler panics is recorded too, with the status already sent \(see ResponseCapture\) or 500 when none was; the panic, including http.ErrAbortHandler, is not recovered and continues to the server. net/http then aborts the response, so the client of a handler that panicked before sending a status sees no 500; gserver TLS listeners answer it with 500.
 
 <a name="SetRoute"></a>
-## func [SetRoute](<https://github.com/effective-security/porto/blob/main/restserver/telemetry/route.go#L63>)
+## func [SetRoute](<https://github.com/effective-security/porto/blob/main/restserver/telemetry/route.go#L68>)
 
 ```go
 func SetRoute(ctx context.Context, pattern string)
 ```
 
-SetRoute records pattern, the registered route template that matched the request \(for example "/v1/users/:id"\), as the uri label of the metrics recorded by NewRequestMetrics. The restserver Router calls it for every matched route; custom routers behind NewRequestMetrics call it with ctx from the request they dispatch. The pattern must come from the route registration, never from the request, so that the label stays bounded. The last call wins; without an enclosing NewRequestMetrics it is a no\-op.
+SetRoute records pattern, the registered route template that matched the request \(for example "/v1/users/:id"\), as the uri label of the metrics recorded by NewRequestMetrics. The restserver Router calls it for every matched route; custom routers behind NewRequestMetrics call it with ctx from the request they dispatch. The pattern must come from the route registration or from a fixed set of operations the handler declares, never unchecked from the request, so that the label stays bounded. The last call wins; without an enclosing NewRequestMetrics it is a no\-op. A handler on a wildcard route that dispatches by path \(for example "/pkg.Service/:action"\) may therefore replace the template recorded by the router: with the request path once it has matched it against the operations it declares, or with UnknownRoute when it matches none.
 
 <a name="ShouldSkip"></a>
 ## func [ShouldSkip](<https://github.com/effective-security/porto/blob/main/restserver/telemetry/requestlogger.go#L34>)

@@ -50,8 +50,13 @@
 //	}
 //
 // Config YAML/JSON fields: provider (redis|memory) and redis {server, ttl,
-// client_tls {cert, key, trusted_ca}, user, password}. The package does not
+// client_tls {cert, key, trusted_ca, min_version}, user, password}. The package does not
 // itself switch on Config.Provider; the caller picks the constructor.
+//
+// SetIfAbsent marks a key once: of concurrent callers, in any process that
+// shares the store, one gets true until the ttl ends. It makes a Provider a
+// dpop.ReplayStore, so that server instances refuse a DPoP proof another one
+// accepted (see gserver.WithDPoPReplayCache).
 //
 // TTL: a ttl of 0 means DefaultTTL for the memory provider and
 // RedisConfig.TTL (default 1h) for Redis; KeepTTL stores the value without

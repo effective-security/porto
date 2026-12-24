@@ -434,6 +434,28 @@ func TestError_GRPCRoundTrip(t *testing.T) {
 			requestID:  cid,
 		},
 		{
+			name:       "failed precondition",
+			err:        httperror.FailedPrecondition("issuer is %s", "pending").WithContext(ctx),
+			rpc:        codes.FailedPrecondition,
+			httpStatus: http.StatusConflict,
+			code:       httperror.CodeConflict,
+			requestID:  cid,
+		},
+		{
+			name:       "conflict",
+			err:        httperror.Conflict("exists"),
+			rpc:        codes.AlreadyExists,
+			httpStatus: http.StatusConflict,
+			code:       httperror.CodeConflict,
+		},
+		{
+			name:       "bare failed precondition keeps 400",
+			err:        status.Error(codes.FailedPrecondition, "not pending"),
+			rpc:        codes.FailedPrecondition,
+			httpStatus: http.StatusBadRequest,
+			code:       "bad_request",
+		},
+		{
 			name:       "many request too large",
 			err:        httperror.NewMany(http.StatusRequestEntityTooLarge, httperror.CodeRequestTooLarge, "big"),
 			rpc:        codes.ResourceExhausted,
@@ -498,8 +520,71 @@ func TestError_GRPCRoundTrip(t *testing.T) {
 			wrapped := httperror.Wrap(received, "proxied")
 			assert.Equal(t, tc.httpStatus, wrapped.HTTPStatus)
 			assert.Equal(t, tc.code, wrapped.Code)
+			assert.Equal(t, tc.rpc, wrapped.RPCStatus)
+			assert.Equal(t, "proxied", wrapped.Message)
+
+			// a service that forwards the error, as received, converted or
+			// wrapped, sends the same status to its own client
+			for hop, forwarded := range map[string]error{
+				"received":  received,
+				"converted": e,
+				"wrapped":   wrapped,
+				"rewrapped": httperror.Wrap(e, "proxied"),
+			} {
+				second := httperror.NewFromPb(status.ErrorProto(overWire(t, status.Convert(forwarded).Proto())))
+				assert.Equal(t, tc.rpc, second.RPCStatus, hop)
+				assert.Equal(t, tc.httpStatus, second.HTTPStatus, hop)
+				assert.Equal(t, tc.code, second.Code, hop)
+			}
 		})
 	}
+}
+
+// A service that adds context to a received error before it wraps it must
+// send the status, code and message it received.
+func TestWrap_GRPCStatusBehindWrappers(t *testing.T) {
+	t.Parallel()
+	sent := httperror.FailedPrecondition("pending")
+	received := status.ErrorProto(overWire(t, status.Convert(sent).Proto()))
+
+	for name, wrapped := range map[string]error{
+		"message": errors.WithMessage(received, "upstream"),
+		"twice":   errors.Wrapf(errors.WithStack(received), "call %s", "upstream"),
+		"fmt":     errors.Errorf("upstream: %w", received),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := httperror.Wrap(wrapped)
+			assert.ErrorIs(t, e, received)
+			for hop, e := range map[string]*httperror.Error{
+				"first":  e,
+				"second": httperror.NewFromPb(status.ErrorProto(overWire(t, status.Convert(e).Proto()))),
+			} {
+				assert.Equal(t, http.StatusConflict, e.HTTPStatus, hop)
+				assert.Equal(t, codes.FailedPrecondition, e.RPCStatus, hop)
+				assert.Equal(t, httperror.CodeConflict, e.Code, hop)
+				assert.Equal(t, "pending", e.Message, hop)
+			}
+			assert.Equal(t, "issuer 7", httperror.Wrap(wrapped, "issuer %d", 7).Message)
+		})
+	}
+}
+
+func TestFailedPrecondition(t *testing.T) {
+	t.Parallel()
+	e := httperror.FailedPrecondition("issuer is %s", "pending")
+	assert.Equal(t, http.StatusConflict, e.HTTPStatus)
+	assert.Equal(t, codes.FailedPrecondition, e.RPCStatus)
+	assert.Equal(t, "conflict: issuer is pending", e.Error())
+	assert.Equal(t, http.StatusConflict, httperror.Status(e))
+
+	// an error built without a gRPC code still gets that of its code
+	built := httperror.Wrap(&httperror.Error{
+		HTTPStatus: http.StatusNotFound,
+		Code:       httperror.CodeNotFound,
+		Message:    "no org",
+	}, "lookup")
+	assert.Equal(t, codes.NotFound, built.RPCStatus)
 }
 
 func TestError_GRPCStatusWithoutRPCCode(t *testing.T) {

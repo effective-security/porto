@@ -194,7 +194,7 @@ func (e *Server) resolveDependencies(container *dig.Container) error {
 	} else {
 		identityMap = &roles.IdentityMap{}
 	}
-	e.identity, err = roles.New(identityMap, jwtparser)
+	e.identity, err = roles.New(identityMap, jwtparser, roles.WithReplayCache(e.opts.dpopReplayCache))
 	if err != nil {
 		return errors.WithMessage(err, "unable to create roles AuthZ")
 	}
@@ -203,6 +203,7 @@ func (e *Server) resolveDependencies(container *dig.Container) error {
 	if authzCfg != nil &&
 		(len(authzCfg.Allow) > 0 ||
 			len(authzCfg.AllowAny) > 0 ||
+			len(authzCfg.AllowAnyExact) > 0 ||
 			len(authzCfg.AllowAnyRole) > 0) {
 		e.authz, err = authz.New(authzCfg)
 		if err != nil {

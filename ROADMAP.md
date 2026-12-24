@@ -33,16 +33,6 @@ tests; B06 added Prometheus lifecycle tests in `appinit.Metrics` and B21
 added `pkg/appinit/config` decoding tests; `gserver/roles` has no STS tests beyond
 URL validation. Retires P-035.
 
-## 11. Follow up after xpki v1.0 upgrade
-
-There are two DPoP follow-ups if those behaviors matter to your deployment:
-
-Proof verification in `gserver/roles` builds the expected `htu` from client-supplied values: `IdentityFromRequest` from the request URL or `Host` (https when the URL has no scheme), and `IdentityFromContext` (`grpcDPoPURI`) from the gRPC `:authority`, always https. Plain HTTP, including gRPC-Web on a plain-HTTP listener, or a different public origin needs a trusted origin setting in porto (for example in `jwt_dpop`) that replaces the scheme and host in both paths. xpki's `dpop.VerifyConfig.ExternalURL` is read only by `dpop.VerifyRequestClaims`, so it could cover the HTTP path only if `dpopIdentity` switched to that call; `dpop.VerifyClaims` ignores it.
-
-Proof verification (`gserver/roles` `dpopIdentity`) and client proof signing (`pkg/retriable` `Client.Do`, `gserver/credentials` `perRPCCredential.GetRequestMetadata`) do not use xpki’s new opt-in replay and access token hash checks. Enabling access token binding would require coordinated client and server changes.
-
-The stricter JWT time, algorithm, and key checks may reject previously accepted tokens; Porto parses tokens supplied by callers and does not issue them here.
-
 ## 12. Native gRPC transport on TLS listeners
 
 On TLS listeners `gserver` serves native gRPC through `http.Server` and
@@ -86,13 +76,13 @@ listeners serve gRPC through `http.Server` (item 12), whose limit is
 `gserver.Config`, before grpc-go flips the default, and a matching client
 limit in `rpcclient.Config` for large response headers.
 
-## 15. Adopt the xpki v2 DPoP options
+## 15. DPoP server nonces
 
-porto moved to xpki v2 (`github.com/effective-security/xpki/v2` v2.0.334;
-see `Documentation/RELEASE_NOTES.md`). It can now adopt the v2 DPoP options, which item 11 needs:
-`dpop.NewSharedReplayCache` over a `ReplayStore` (one `SET NX PX`, which
-`pkg/redisclient` can provide) for replay detection across `gserver`
-instances, and server nonces (`VerifyConfig.NonceSource`), which require
-`pkg/retriable` and `gserver/credentials` to answer `use_dpop_nonce` by
-signing the proof again with the `DPoP-Nonce` value; they call
-`dpop.ForRequest` without a nonce today.
+`gserver/roles` verifies DPoP proofs with replay detection, the access token
+hash and a trusted origin, but does not ask clients for a server nonce
+(RFC 9449 §8), so a proof signed in advance is accepted for as long as its
+`iat` is recent. xpki has the server side (`VerifyConfig.NonceSource`). It
+requires `pkg/retriable` and `gserver/credentials` to answer
+`use_dpop_nonce` by signing the proof again with the `DPoP-Nonce` value; they
+call `dpop.ForRequest` without a nonce today. Clients come first, as they did
+for `ath`.

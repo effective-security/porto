@@ -309,6 +309,7 @@ func TestDPoPProofWithMLDSAKey(t *testing.T) {
 	res, err := dpop.VerifyClaims(dpop.VerifyConfig{}, r.proof, http.MethodPost, server.URL+path)
 	require.NoError(t, err)
 	assert.Equal(t, jkt, res.Thumbprint)
+	assert.Equal(t, dpop.AccessTokenHash("test-token"), res.AccessTokenHash, "the proof is bound to the token")
 	proof, err := jose.ParseSigned(r.proof, []jose.SignatureAlgorithm{jose.MLDSA65})
 	require.NoError(t, err)
 	require.Len(t, proof.Signatures, 1)

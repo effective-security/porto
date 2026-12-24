@@ -149,7 +149,7 @@ Authorization is only sent to `https://` and `unixs://` hosts.
 
 New credentials folders use mode `0700`; existing folder permissions are kept.
 An empty storage path uses the working directory. Token and key files use `0600`.
-DPoP proofs are signed separately for each retry attempt.
+DPoP proofs carry the hash of the access token (`ath`) and are signed separately for each retry attempt.
 
 A DPoP key is an RSA, ECDSA or ML-DSA private JWK; an ML-DSA key is an `AKP`
 JWK (RFC 9964) and signs with `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`.

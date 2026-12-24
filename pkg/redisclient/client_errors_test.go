@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
-	"github.com/effective-security/porto/gserver"
 	"github.com/effective-security/porto/pkg/redisclient"
+	"github.com/effective-security/porto/pkg/tlsconfig"
 	"github.com/effective-security/xpki/v2/testca"
 	"github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/maintnotifications"
@@ -290,7 +290,7 @@ func TestNewRedisClientTLS(t *testing.T) {
 	// certificate and the trusted CA from the files
 	rc, err := redisclient.NewRedisClient(&redisclient.Config{
 		Server: "redis://127.0.0.1:1/0",
-		ClientTLS: &gserver.TLSInfo{
+		ClientTLS: &tlsconfig.ClientTLS{
 			CertFile:      certFile,
 			KeyFile:       keyFile,
 			TrustedCAFile: certFile,
@@ -316,7 +316,7 @@ func TestNewRedisClientTLS(t *testing.T) {
 	// min_version lets the client reach a server limited to TLS 1.2
 	tls12, err := redisclient.NewRedisClient(&redisclient.Config{
 		Server: "redis://127.0.0.1:1/0",
-		ClientTLS: &gserver.TLSInfo{
+		ClientTLS: &tlsconfig.ClientTLS{
 			TrustedCAFile: certFile,
 			MinVersion:    "1.2",
 		},
@@ -328,7 +328,7 @@ func TestNewRedisClientTLS(t *testing.T) {
 
 	badVersion, err := redisclient.NewRedisClient(&redisclient.Config{
 		Server: "redis://127.0.0.1:1/0",
-		ClientTLS: &gserver.TLSInfo{
+		ClientTLS: &tlsconfig.ClientTLS{
 			TrustedCAFile: certFile,
 			MinVersion:    "1.1",
 		},
@@ -340,14 +340,14 @@ func TestNewRedisClientTLS(t *testing.T) {
 	missing := filepath.Join(dir, "missing-ca.pem")
 	failed, err := redisclient.NewRedisClient(&redisclient.Config{
 		Server: "redis://127.0.0.1:1/0",
-		ClientTLS: &gserver.TLSInfo{
+		ClientTLS: &tlsconfig.ClientTLS{
 			CertFile:      certFile,
 			KeyFile:       keyFile,
 			TrustedCAFile: missing,
 		},
 	})
 	require.EqualError(t, err, fmt.Sprintf(
-		"redis: unable to build TLS configuration: unable to read CA file %s: open %s: no such file or directory",
+		"redis: client_tls: unable to read CA file %s: open %s: no such file or directory",
 		missing, missing))
 	assert.ErrorIs(t, err, fs.ErrNotExist)
 	assert.Nil(t, failed)

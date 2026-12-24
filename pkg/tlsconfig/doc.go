@@ -9,6 +9,8 @@
 //     or ML-DSA (FIPS 204, PKCS#8 seed form). An optional
 //     "<cert basename>.ocsp" file next to the certificate is loaded as an
 //     OCSP staple if it is valid and not expired.
+//   - ClientTLS holds the client TLS settings of a YAML configuration (cert,
+//     key, trusted_ca, min_version), and its Config builds the tls.Config.
 //   - SetMinVersion lowers a config to TLS 1.2 for older peers, and
 //     ParseTLSVersion reads "1.2"/"1.3" from configuration. Go signs with
 //     ML-DSA only in TLS 1.3, so SetMinVersion rejects TLS 1.2 for a config

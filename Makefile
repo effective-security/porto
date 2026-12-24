@@ -35,7 +35,7 @@ build:
 docs:
 	rm -rf Documentation/api
 	mkdir -p Documentation/api
-	for pkg in $$(go list ./... | grep -v '/tests/'); do \
+	for pkg in $$(go list ./... | grep -Ev '/tests(/|$$)'); do \
 		out=Documentation/api/$$(echo $$pkg | sed 's#${REPO_NAME}/##; s#/#_#g').md; \
 		gomarkdoc --output $$out --repository.default-branch main $$pkg || exit 1; \
 	done

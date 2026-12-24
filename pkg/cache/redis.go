@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
-	"github.com/effective-security/porto/pkg/tlsconfig"
 	"github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/maintnotifications"
 )
@@ -54,22 +53,10 @@ func NewRedisProvider(cfg RedisConfig, prefix string) (Provider, error) {
 	}
 
 	if cfg.ClientTLS != nil {
-		tlscfg, err := tlsconfig.NewClientTLSFromFiles(
-			cfg.ClientTLS.CertFile,
-			cfg.ClientTLS.KeyFile,
-			cfg.ClientTLS.TrustedCAFile)
+		options.TLSConfig, err = cfg.ClientTLS.Config()
 		if err != nil {
-			return nil, errors.WithMessage(err, "unable to build TLS configuration")
+			return nil, errors.WithMessage(err, "client_tls")
 		}
-		minVersion, err := tlsconfig.ParseTLSVersion(cfg.ClientTLS.MinVersion)
-		if err == nil {
-			err = tlsconfig.SetMinVersion(tlscfg, minVersion)
-		}
-		if err != nil {
-			return nil, errors.WithMessage(err, "client_tls: min_version")
-		}
-
-		options.TLSConfig = tlscfg
 	}
 	if cfg.Password != "" {
 		options.Username = cfg.User
@@ -174,6 +161,20 @@ func (p *redisProv) Set(ctx context.Context, key string, v any, ttl time.Duratio
 		return errors.Wrapf(err, "failed to set key: %s", k)
 	}
 	return nil
+}
+
+// SetIfAbsent stores key when it is absent or expired, with SET NX
+func (p *redisProv) SetIfAbsent(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	ttl, err := absentTTL(ttl)
+	if err != nil {
+		return false, err
+	}
+	k := p.ns.key(key)
+	stored, err := p.client.SetNX(ctx, k, presentValue, ttl).Result()
+	if err != nil {
+		return false, errors.Wrapf(err, "failed to set key: %s", k)
+	}
+	return stored, nil
 }
 
 // Get data

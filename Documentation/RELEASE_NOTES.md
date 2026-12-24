@@ -46,9 +46,40 @@
   `COUNT 1000` per call, until the iteration ends. A failed page fails
   the reload and keeps the previous snapshot, as a failed `KEYS` did.
 
+## Breaking changes (cache, DPoP, conflict errors)
+
+- **`cache.Provider` has a new method**, `SetIfAbsent(ctx, key, ttl) (bool,
+  error)`. Other implementations must add it and generated mocks must be
+  generated again.
+- **`ClientTLS` is `*tlsconfig.ClientTLS`** in `cache.RedisConfig` and
+  `redisclient.Config`; it was `*gserver.TLSInfo`, which linked the server
+  into every cache user. Replace the type where you build the configuration
+  in Go. The YAML keys `cert`, `key`, `trusted_ca` and `min_version` do not
+  change. The other keys of a server (`client_ca`, `crl`, `ocsp`,
+  `cipher_suites`, `client_cert_auth`) never had an effect there; a strict
+  decoder now rejects them. The type is also the one to use for the TLS
+  settings of your own clients. Errors of these settings now start with
+  `client_tls` (`redis: client_tls` in `redisclient`).
+- **A failed precondition stays HTTP 409 over gRPC.** An `*httperror.Error`
+  with the code `conflict` and the gRPC code `FailedPrecondition` reached Go
+  gRPC clients as 400 `bad_request`; `NewFromPb`, `Wrap` and `Status` now
+  restore 409 `conflict`. A `FailedPrecondition` without that code detail is
+  still 400. `Wrap` keeps the gRPC code of the error it wraps instead of
+  deriving it from the error code, so a service that forwards an error sends
+  the code it received. `Wrap` also finds a gRPC status behind wrappers such
+  as `errors.WithMessage`: the error keeps the status, code and message it was
+  received with, where it became a 500 `unexpected` with the whole error text.
+- **DPoP checks the access token before the proof.** A request with an
+  invalid token and an invalid proof now reports the token. A token without
+  `cnf.jkt` is refused as `dpop: the access token is not bound to a key`, and
+  a proof with another key as `dpop: proof key does not match cnf.jkt`.
+- A DPoP proof with an `ath` claim that is not the hash of the access token,
+  also an empty or null one, is refused without `require_ath` too. It is not
+  recorded as used.
+
 ## Breaking changes (xpki v2)
 
-porto now depends on `github.com/effective-security/xpki/v2` v2.0.334
+porto now depends on `github.com/effective-security/xpki/v2` v2.1.350
 (was `github.com/effective-security/xpki` v1.1.322); see xpki's
 `Documentation/RELEASE_NOTES_2.0.md`. porto's own API is unchanged apart
 from the xpki import path of the types it exposes.
@@ -154,6 +185,33 @@ for {
 ```
 
 ## New features
+
+- DPoP replay detection: `gserver.WithDPoPReplayCache` (and
+  `roles.WithReplayCache`) refuses a proof that was used before, over REST,
+  gRPC and gRPC-Web. Off by default. A `cache.Provider` is a
+  `dpop.ReplayStore`, so instances that share a Redis refuse each other's
+  proofs: pass `dpop.NewSharedReplayCache(provider,
+  dpop.SharedReplayCacheConfig{})`. Only proofs bound to a valid access token
+  are recorded, and a store that fails refuses the proof. Go's HTTP transport
+  may resend an idempotent request, with the same proof, when a reused
+  connection breaks; if the server processed the first copy, the second is
+  refused and the caller has to repeat the call.
+- `jwt_dpop.require_ath` refuses a DPoP proof without the hash of the access
+  token. `pkg/retriable` and `gserver/credentials` now always send it: upgrade
+  the clients first, then set it.
+- `jwt_dpop.external_url` is the origin DPoP proofs must name, in place of the
+  scheme and host of the request, for a server behind a proxy or on plain
+  HTTP. Proofs for another host name are refused.
+- `cache.Provider.SetIfAbsent` marks a key for one caller until the ttl ends.
+- `httperror.FailedPrecondition` builds an HTTP 409 `conflict` with the gRPC
+  code `FailedPrecondition`.
+- `allow_any_exact` in `restserver/authz` (`Provider.AllowAnyExact`) allows
+  anyone one path without its children, over HTTP and gRPC: use it instead of
+  `allow_any: /` to serve an index page. The comparison is literal, an
+  escaped slash (`%2F`) is not a separator, and it wins over the other rules
+  for that path.
+- `tlsconfig.ClientTLS` holds the TLS settings of a client configuration and
+  builds the `tls.Config`.
 
 - Server-side request deadline: `limits.Timeouts.Handler` (`timeouts.handler`
   in the `gserver` and `prometheus` YAML blocks; `WithTimeouts` for

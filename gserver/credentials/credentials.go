@@ -274,7 +274,9 @@ func (rc *perRPCCredential) GetRequestMetadata(ctx context.Context, uri ...strin
 			Path:   ri.Method,
 		}
 
-		dhdr, err := signer.Sign(ctx, http.MethodPost, u, nil)
+		dhdr, err := signer.Sign(ctx, http.MethodPost, u, map[string]any{
+			dpop.ClaimAccessTokenHash: dpop.AccessTokenHash(token.AccessToken),
+		})
 		if err != nil {
 			return nil, errors.WithMessage(err, "unable to sign DPoP proof")
 		}

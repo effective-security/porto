@@ -169,7 +169,7 @@ func TestGRPCDPoPBinding(t *testing.T) {
 			authority: []string{dpopRPCAuthority},
 			proofURI:  dpopRPCURI,
 			wrongKey:  true,
-			wantErr:   "dpop: thumbprint mismatch",
+			wantErr:   "dpop: proof key does not match cnf.jkt",
 		},
 	} {
 		for _, strict := range []bool{false, true} {

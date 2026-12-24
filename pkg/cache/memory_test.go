@@ -50,6 +50,49 @@ func TestMemProv_CleanExpired(t *testing.T) {
 	assert.Equal(t, []string{"live"}, keys)
 }
 
+// A CleanExpired that runs while SetIfAbsent replaces an expired entry must
+// not remove the new one: the key would be absent again, and a replay check
+// built on it would accept the same proof twice.
+func TestMemProv_SetIfAbsentCleanExpired(t *testing.T) {
+	oldNow := NowFunc
+	defer func() { NowFunc = oldNow }()
+	base := time.Unix(0, 0)
+	var elapsed atomic.Int64
+	NowFunc = func() time.Time { return base.Add(time.Duration(elapsed.Load())) }
+
+	ctx := t.Context()
+	p := NewMemoryProvider("absent")
+	const keys = 64
+	for range 200 {
+		for i := range keys {
+			require.NoError(t, p.Set(ctx, strconv.Itoa(i), "v", time.Millisecond))
+		}
+		elapsed.Add(int64(time.Second))
+
+		var wins atomic.Int32
+		var wg sync.WaitGroup
+		wg.Go(func() { p.CleanExpired(ctx) })
+		for range 2 {
+			wg.Go(func() {
+				for i := range keys {
+					stored, err := p.SetIfAbsent(ctx, strconv.Itoa(i), time.Hour)
+					assert.NoError(t, err)
+					if stored {
+						wins.Add(1)
+					}
+				}
+			})
+		}
+		wg.Wait()
+		require.Equal(t, int32(keys), wins.Load())
+		for i := range keys {
+			stored, err := p.SetIfAbsent(ctx, strconv.Itoa(i), time.Hour)
+			require.NoError(t, err)
+			require.False(t, stored, "the entry was lost")
+		}
+	}
+}
+
 func TestMemProv_KeysRoot(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

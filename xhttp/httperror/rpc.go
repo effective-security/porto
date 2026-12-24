@@ -18,12 +18,26 @@ const (
 	errorCodeTypeURL     = "@httperror.code"
 )
 
-// restoredHTTPStatus lists codes whose HTTP status cannot be derived from
-// their gRPC code; NewFromPb, Wrap and Status restore it from the code
-// detail attached by GRPCStatus.
-var restoredHTTPStatus = map[string]int{
+// errorKind is the httperror code of an error with its gRPC code.
+type errorKind struct {
+	code string
+	rpc  codes.Code
+}
+
+// restoredHTTPStatus lists the errors whose HTTP status cannot be derived
+// from their gRPC code; NewFromPb, Wrap and Status restore it from the code
+// detail attached by GRPCStatus. A detail with another gRPC code is ignored.
+var restoredHTTPStatus = map[errorKind]int{
 	// ResourceExhausted alone maps to 429, which invites a retry.
-	CodeRequestTooLarge: http.StatusRequestEntityTooLarge,
+	{
+		code: CodeRequestTooLarge,
+		rpc:  codes.ResourceExhausted,
+	}: http.StatusRequestEntityTooLarge,
+	// FailedPrecondition alone maps to 400, as in google.rpc.Code.
+	{
+		code: CodeConflict,
+		rpc:  codes.FailedPrecondition,
+	}: http.StatusConflict,
 }
 
 // NewGrpcFromCtx returns an *Error for the gRPC code with the HTTP status
@@ -61,8 +75,9 @@ func NewGrpc(code codes.Code, msgFormat string, vals ...any) *Error {
 // NewFromPb converts an error received from a gRPC call into an *Error:
 // an *Error is returned as is, a status error is mapped by code (keeping the
 // correlation ID detail, see CorrelationID, and restoring HTTP 413
-// request_too_large from the code detail), anything else becomes a 500
-// unexpected error with the original as cause.
+// request_too_large and the HTTP 409 conflict of FailedPrecondition from the
+// code detail), anything else becomes a 500 unexpected error with the
+// original as cause.
 func NewFromPb(err error) *Error {
 	if e, ok := err.(*Error); ok {
 		return e
@@ -114,12 +129,12 @@ func newStatus(rpc codes.Code, message, code, requestID string) *status.Status {
 }
 
 // statusHTTP returns the HTTP status and httperror code for a gRPC status:
-// the Google API mapping of its code, unless the code detail names a code
-// in restoredHTTPStatus that maps to the same gRPC code.
+// the Google API mapping of its code, unless restoredHTTPStatus has the code
+// detail with the same gRPC code.
 func statusHTTP(st *status.Status) (int, string) {
 	code := st.Code()
 	if errCode := detailValue(st, errorCodeTypeURL); errCode != "" {
-		if hs, ok := restoredHTTPStatus[errCode]; ok && statusCode[errCode] == code {
+		if hs, ok := restoredHTTPStatus[errorKind{code: errCode, rpc: code}]; ok {
 			return hs, errCode
 		}
 	}

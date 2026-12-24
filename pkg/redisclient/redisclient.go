@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
-	"github.com/effective-security/porto/gserver"
 	"github.com/effective-security/porto/pkg/tlsconfig"
 	"github.com/effective-security/xlog"
 	"github.com/redis/go-redis/v9"
@@ -142,7 +141,7 @@ type Config struct {
 	// TTL is informational for callers; the client itself applies no default expiry.
 	TTL time.Duration `json:"ttl,omitempty" yaml:"ttl,omitempty"`
 	// ClientTLS describes the TLS certs used to connect to the cluster
-	ClientTLS *gserver.TLSInfo `json:"client_tls,omitempty" yaml:"client_tls,omitempty"`
+	ClientTLS *tlsconfig.ClientTLS `json:"client_tls,omitempty" yaml:"client_tls,omitempty"`
 	// User is the ACL user name; only applied when Password is set.
 	User string `json:"user,omitempty" yaml:"user,omitempty"`
 	// Password overrides the credentials embedded in Server.
@@ -188,22 +187,10 @@ func NewRedisClient(cfg *Config) (*redis.Client, error) {
 	logger.KV(xlog.INFO, "redis", options.Addr, "db", options.DB)
 
 	if cfg.ClientTLS != nil {
-		tlscfg, err := tlsconfig.NewClientTLSFromFiles(
-			cfg.ClientTLS.CertFile,
-			cfg.ClientTLS.KeyFile,
-			cfg.ClientTLS.TrustedCAFile)
+		options.TLSConfig, err = cfg.ClientTLS.Config()
 		if err != nil {
-			return nil, errors.WithMessage(err, "redis: unable to build TLS configuration")
+			return nil, errors.WithMessage(err, "redis: client_tls")
 		}
-		minVersion, err := tlsconfig.ParseTLSVersion(cfg.ClientTLS.MinVersion)
-		if err == nil {
-			err = tlsconfig.SetMinVersion(tlscfg, minVersion)
-		}
-		if err != nil {
-			return nil, errors.WithMessage(err, "redis: client_tls: min_version")
-		}
-
-		options.TLSConfig = tlscfg
 	}
 
 	if cfg.Password != "" {

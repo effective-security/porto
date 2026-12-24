@@ -35,8 +35,8 @@
 //	defer c.ReleaseLock(ctx, "job", token) // only while token holds the lock
 //
 // Config YAML/JSON fields: server (redis:// or rediss:// URL), ttl,
-// client_tls {cert, key, trusted_ca}, user, password. Password from Config
-// overrides credentials embedded in the URL. Only the server address and
+// client_tls {cert, key, trusted_ca, min_version}, user, password. Password
+// from Config overrides credentials embedded in the URL. Only the server address and
 // database are logged; a malformed URL is reported without the URL.
 //
 // Keys: a key is cleaned as a rooted path and joined with the prefix, so

@@ -15,6 +15,11 @@
 // to /foo/bar.
 //
 // AllowAny("/foo") allows any request (including guests) access to /foo.
+// AllowAnyExact("/") allows any request access to that path alone: the
+// comparison is literal, so "/foo" does not cover "/foo/" or "/foo/bar", and
+// an escaped slash is not a separator ("/foo%2Fbar" is not "/foo/bar"). It
+// overrides every other rule for the path, and the paths under it keep the
+// rules they have without it.
 // AllowAnyRole("/bar") allows any request with a non-empty, non-guest role
 // access to /bar. AllowAny always overrides Allow/AllowAnyRole on the same
 // node regardless of call order. Multiple calls to Allow for the same
@@ -27,6 +32,8 @@
 //	  - /v1/items:admin,user
 //	allow_any:
 //	  - /v1/status
+//	allow_any_exact:
+//	  - /
 //	allow_any_role:
 //	  - /v1/me
 //	log_allowed: true

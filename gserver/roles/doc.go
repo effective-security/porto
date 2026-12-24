@@ -15,6 +15,12 @@
 // https://<incoming :authority><full method path>. Relative-path proofs
 // fail authentication. A proxy must preserve that authority and method path.
 //
+// The access token is verified before the proof, and must name the key of
+// the proof (cnf.jkt). WithReplayCache refuses a proof that was used before.
+// In jwt_dpop, require_ath demands the hash of the access token in the proof,
+// and external_url names the origin that clients reach the server by, instead
+// of the scheme and host of the request.
+//
 // The provider is wired into gserver via Config.IdentityMap, but can be used
 // directly with xhttp/identity:
 //
@@ -40,6 +46,6 @@
 //	  cookies: {auth: "auth_token", csrf: "csrf_token"}
 //	  tls: {enabled: true, default_authenticated_role: tls_user, roles: {admin: ["spiffe://trust/ns/app"]}}
 //	  jwt: {enabled: true, issuer: "...", audience: "...", roles: {admin: ["alice@example.com"]}}
-//	  jwt_dpop: {enabled: false}
+//	  jwt_dpop: {enabled: true, require_ath: true, external_url: "https://api.example.com"}
 //	  aws: {enabled: true, allowed_accounts: ["123456789012"], roles: {deployer: ["123456789012:assumed-role/ci"]}}
 package roles

@@ -35,7 +35,7 @@ and `pkg/*` never import `restserver` or `gserver`; `xhttp/header`,
 `restserver/*` and `xhttp/*`; `gserver` may import `restserver/*`,
 `xhttp/*`, `pkg/tlsconfig`, `pkg/transport`, `pkg/discovery` and `pkg/streamctx`.
 `pkg/retriable` and `pkg/rpcclient` import `gserver/credentials` for token
-types only. Nothing outside `tests/` imports `tests/`.
+types only (`tests/deps_test.go` checks this). Nothing outside `tests/` imports `tests/`.
 
 ## NAVIGATION
 

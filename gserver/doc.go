@@ -54,6 +54,9 @@
 //	defer srv.Close()
 //	<-srv.Err() // or wait for a signal
 //
+// With DPoP authentication, WithDPoPReplayCache refuses a proof that was used
+// before. Instances of a server share the store of the cache.
+//
 // The container must provide discovery.Discovery and, when Config.IdentityMap
 // enables JWT or DPoP authentication, a jwt.Parser. Config is typically loaded
 // from YAML; see the yaml tags on Config for the field names.

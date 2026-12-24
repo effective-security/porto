@@ -3,11 +3,12 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"reflect"
 	"time"
 
 	"github.com/cockroachdb/errors"
-	"github.com/effective-security/porto/gserver"
+	"github.com/effective-security/porto/pkg/tlsconfig"
 )
 
 // DefaultTTL is the expiry applied by the memory provider when Set is
@@ -39,7 +40,7 @@ type RedisConfig struct {
 	// TTL is the expiry applied when Set is called with ttl == 0; default 1h.
 	TTL time.Duration `json:"ttl,omitempty" yaml:"ttl,omitempty"`
 	// ClientTLS describes the TLS certs used to connect to the cluster
-	ClientTLS *gserver.TLSInfo `json:"client_tls,omitempty" yaml:"client_tls,omitempty"`
+	ClientTLS *tlsconfig.ClientTLS `json:"client_tls,omitempty" yaml:"client_tls,omitempty"`
 	// User is the ACL user name; only applied when Password is set.
 	User string `json:"user,omitempty" yaml:"user,omitempty"`
 	// Password overrides the credentials embedded in Server.
@@ -85,6 +86,19 @@ type Provider interface {
 	// Set stores v (JSON encoded, or raw for string/[]byte on Redis) under
 	// key. ttl == 0 applies the provider default, KeepTTL disables expiry.
 	Set(ctx context.Context, key string, v any, ttl time.Duration) error
+	// SetIfAbsent stores key for ttl when it is absent or expired, and
+	// reports whether it did; the value is not specified. Of concurrent
+	// calls for the same key, from every process that shares the store,
+	// exactly one returns true. ttl must be positive, there is no default,
+	// and is rounded up to a millisecond. When the store fails it returns
+	// an error and the caller must not assume that the key was absent.
+	//
+	// It makes a Provider a dpop.ReplayStore: pass it to
+	// dpop.NewSharedReplayCache to refuse replayed DPoP proofs. A Redis for
+	// that purpose must not evict keys (maxmemory-policy noeviction). The
+	// memory provider covers one process, and drops the expired keys only
+	// on CleanExpired, which its owner has to call.
+	SetIfAbsent(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	// Get decodes the value stored under key into v, which must be a
 	// non-nil pointer. It returns ErrNotFound for a missing or expired key.
 	Get(ctx context.Context, key string, v any) error
@@ -150,6 +164,18 @@ type Provider interface {
 	// Subscription reports the error from ReceiveMessage and its Close is
 	// a no-op.
 	Subscribe(ctx context.Context, channel string) Subscription
+}
+
+// absentTTL returns ttl for SetIfAbsent rounded up to the millisecond, the
+// resolution of Redis, or an error when it is not positive.
+func absentTTL(ttl time.Duration) (time.Duration, error) {
+	if ttl <= 0 {
+		return 0, errors.Errorf("ttl must be positive: %s", ttl)
+	}
+	if rest := ttl % time.Millisecond; rest > 0 && ttl <= math.MaxInt64-time.Millisecond {
+		ttl += time.Millisecond - rest
+	}
+	return ttl, nil
 }
 
 // GetOrSet decodes the cached value for key into value (a non-nil pointer).

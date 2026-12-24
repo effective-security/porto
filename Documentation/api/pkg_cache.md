@@ -43,7 +43,9 @@ for {
 }
 ```
 
-Config YAML/JSON fields: provider \(redis|memory\) and redis \{server, ttl, client\_tls \{cert, key, trusted\_ca\}, user, password\}. The package does not itself switch on Config.Provider; the caller picks the constructor.
+Config YAML/JSON fields: provider \(redis|memory\) and redis \{server, ttl, client\_tls \{cert, key, trusted\_ca, min\_version\}, user, password\}. The package does not itself switch on Config.Provider; the caller picks the constructor.
+
+SetIfAbsent marks a key once: of concurrent callers, in any process that shares the store, one gets true until the ttl ends. It makes a Provider a dpop.ReplayStore, so that server instances refuse a DPoP proof another one accepted \(see gserver.WithDPoPReplayCache\).
 
 TTL: a ttl of 0 means DefaultTTL for the memory provider and RedisConfig.TTL \(default 1h\) for Redis; KeepTTL stores the value without expiry \(Redis KEEPTTL\). The memory provider never evicts on its own: the caller must run CleanExpired periodically, and NowFunc can be overridden in tests to control its clock. GetOrSet reads through the cache on a miss and stores a successful getter result with the provider's default TTL. The getter returns a pointer to the value to store. On a miss, the destination must point to a concrete type; providers cannot reliably restore values into interface destinations. Concurrent misses may run the getter more than once.
 
@@ -108,7 +110,7 @@ var NowFunc = time.Now
 ```
 
 <a name="GetOrSet"></a>
-## func [GetOrSet](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L163>)
+## func [GetOrSet](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L189>)
 
 ```go
 func GetOrSet(ctx context.Context, p Provider, key string, value any, getter func() (any, error)) error
@@ -117,7 +119,7 @@ func GetOrSet(ctx context.Context, p Provider, key string, value any, getter fun
 GetOrSet decodes the cached value for key into value \(a non\-nil pointer\). On a miss it calls getter, which must return a pointer, and copies the pointed\-to result into value. A successful result is also stored with the provider's default TTL \(Set with ttl 0\). A cache write failure is returned without changing value. Interface destinations are unsupported on a miss because providers cannot reliably restore the getter's concrete type. Concurrent misses may call getter more than once. Errors other than a miss are returned as\-is.
 
 <a name="IsNotFoundError"></a>
-## func [IsNotFoundError](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L242>)
+## func [IsNotFoundError](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L268>)
 
 ```go
 func IsNotFoundError(err error) bool
@@ -126,7 +128,7 @@ func IsNotFoundError(err error) bool
 IsNotFoundError reports whether err is or wraps ErrNotFound.
 
 <a name="Config"></a>
-## type [Config](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L28-L33>)
+## type [Config](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L29-L34>)
 
 Config specifies configuration of the cache. The package does not switch on Provider itself; callers choose NewMemoryProvider or NewRedisProvider\(\*Config.Redis, prefix\).
 
@@ -140,7 +142,7 @@ type Config struct {
 ```
 
 <a name="Provider"></a>
-## type [Provider](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L84-L153>)
+## type [Provider](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L85-L167>)
 
 Provider is the cache interface implemented by the memory, Redis and proxy providers. Implementations are safe for concurrent use. A key is cleaned as a rooted path and stored under the provider prefix, so ".." cannot leave the prefix.
 
@@ -149,6 +151,19 @@ type Provider interface {
     // Set stores v (JSON encoded, or raw for string/[]byte on Redis) under
     // key. ttl == 0 applies the provider default, KeepTTL disables expiry.
     Set(ctx context.Context, key string, v any, ttl time.Duration) error
+    // SetIfAbsent stores key for ttl when it is absent or expired, and
+    // reports whether it did; the value is not specified. Of concurrent
+    // calls for the same key, from every process that shares the store,
+    // exactly one returns true. ttl must be positive, there is no default,
+    // and is rounded up to a millisecond. When the store fails it returns
+    // an error and the caller must not assume that the key was absent.
+    //
+    // It makes a Provider a dpop.ReplayStore: pass it to
+    // dpop.NewSharedReplayCache to refuse replayed DPoP proofs. A Redis for
+    // that purpose must not evict keys (maxmemory-policy noeviction). The
+    // memory provider covers one process, and drops the expired keys only
+    // on CleanExpired, which its owner has to call.
+    SetIfAbsent(ctx context.Context, key string, ttl time.Duration) (bool, error)
     // Get decodes the value stored under key into v, which must be a
     // non-nil pointer. It returns ErrNotFound for a missing or expired key.
     Get(ctx context.Context, key string, v any) error
@@ -291,7 +306,7 @@ func NewProxyProvider(prefix string, prov Provider) Provider
 NewProxyProvider returns a Provider that stores every key under prefix in prov, which cleans the combined key again; like a key, prefix cannot leave prov's namespace. ListKeys and Keys strip prefix again. Its Close is a no\-op \(the parent owns the connection\) and Publish/Subscribe pass channels through unprefixed.
 
 <a name="NewRedisProvider"></a>
-### func [NewRedisProvider](<https://github.com/effective-security/porto/blob/main/pkg/cache/redis.go#L45>)
+### func [NewRedisProvider](<https://github.com/effective-security/porto/blob/main/pkg/cache/redis.go#L44>)
 
 ```go
 func NewRedisProvider(cfg RedisConfig, prefix string) (Provider, error)
@@ -300,7 +315,7 @@ func NewRedisProvider(cfg RedisConfig, prefix string) (Provider, error)
 NewRedisProvider returns a Provider backed by Redis. cfg.Server is parsed with redis.ParseURL, and a malformed URL is reported without the URL, which may embed a password; cfg.ClientTLS files \(if set\) configure TLS and cfg.Password overrides the URL credentials. An empty prefix becomes "/"; a zero cfg.TTL becomes 1h. Maintenance notifications are disabled. The connection is established lazily, so a bad address only fails later.
 
 <a name="RedisConfig"></a>
-## type [RedisConfig](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L36-L47>)
+## type [RedisConfig](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L37-L48>)
 
 RedisConfig specifies the Redis connection used by NewRedisProvider.
 
@@ -311,7 +326,7 @@ type RedisConfig struct {
     // TTL is the expiry applied when Set is called with ttl == 0; default 1h.
     TTL time.Duration `json:"ttl,omitempty" yaml:"ttl,omitempty"`
     // ClientTLS describes the TLS certs used to connect to the cluster
-    ClientTLS *gserver.TLSInfo `json:"client_tls,omitempty" yaml:"client_tls,omitempty"`
+    ClientTLS *tlsconfig.ClientTLS `json:"client_tls,omitempty" yaml:"client_tls,omitempty"`
     // User is the ACL user name; only applied when Password is set.
     User string `json:"user,omitempty" yaml:"user,omitempty"`
     // Password overrides the credentials embedded in Server.
@@ -320,7 +335,7 @@ type RedisConfig struct {
 ```
 
 <a name="Subscription"></a>
-## type [Subscription](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L61-L78>)
+## type [Subscription](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L62-L79>)
 
 Subscription is a channel subscription returned by Provider.Subscribe. Delivery is at most once: a subscriber that has fallen more than 100 messages behind misses messages; see Provider.Publish.
 

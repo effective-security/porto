@@ -11,14 +11,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cockroachdb/errors"
-	"github.com/effective-security/porto/gserver"
 	"github.com/effective-security/porto/pkg/cache"
+	"github.com/effective-security/porto/pkg/tlsconfig"
 	"github.com/effective-security/porto/tests/testutils"
 	"github.com/effective-security/xpki/v2/certutil"
+	"github.com/effective-security/xpki/v2/jwt/dpop"
 	"github.com/moby/moby/api/types/container"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -553,7 +555,7 @@ func TestRedisProviderClientTLSMinVersion(t *testing.T) {
 
 			p, err := cache.NewRedisProvider(cache.RedisConfig{
 				Server:    "redis://127.0.0.1:1/0",
-				ClientTLS: &gserver.TLSInfo{MinVersion: tc.minVersion},
+				ClientTLS: &tlsconfig.ClientTLS{MinVersion: tc.minVersion},
 			}, "")
 			if tc.expErr != "" {
 				require.EqualError(t, err, tc.expErr)
@@ -734,7 +736,10 @@ func provTest(t *testing.T, p cache.Provider, root string) {
 	}
 	//never expires
 
+	setIfAbsentTest(t, p)
+
 	p = cache.NewProxyProvider("child", p)
+	setIfAbsentTest(t, p)
 	for _, tc := range tcases {
 		err = p.Set(ctx, tc.name, tc.in, cache.KeepTTL)
 		require.NoError(t, err)
@@ -746,6 +751,76 @@ func provTest(t *testing.T, p cache.Provider, root string) {
 	p.CleanExpired(ctx)
 
 	pubsubTest(t, p)
+}
+
+// A provider is the store of a dpop.SharedReplayCache as it is.
+var _ dpop.ReplayStore = cache.Provider(nil)
+
+// setIfAbsentTest checks SetIfAbsent on any provider: the first call takes
+// the key, the next is refused until the key expires or is deleted.
+func setIfAbsentTest(t *testing.T, p cache.Provider) {
+	t.Helper()
+	ctx := t.Context()
+	const key = "absent"
+
+	stored, err := p.SetIfAbsent(ctx, key, time.Minute)
+	require.NoError(t, err)
+	assert.True(t, stored)
+	stored, err = p.SetIfAbsent(ctx, key, time.Minute)
+	require.NoError(t, err)
+	assert.False(t, stored)
+
+	// the key is an ordinary one: it is listed, and Delete frees it
+	assert.Equal(t, []string{key}, unique(flatten(listPages(ctx, t, p, key, 1000))))
+	require.NoError(t, p.Delete(ctx, key))
+
+	// a ttl below the millisecond of Redis is rounded up, not down to none
+	stored, err = p.SetIfAbsent(ctx, key, time.Nanosecond)
+	require.NoError(t, err)
+	assert.True(t, stored)
+	assert.Eventually(t, func() bool {
+		stored, err := p.SetIfAbsent(ctx, key, time.Minute)
+		return err == nil && stored
+	}, pubsubTimeout, 2*time.Millisecond, "an expired key is absent")
+	require.NoError(t, p.Delete(ctx, key))
+
+	// no default ttl and no key that never expires
+	for _, ttl := range []time.Duration{0, cache.KeepTTL, -time.Minute} {
+		stored, err = p.SetIfAbsent(ctx, key, ttl)
+		require.EqualError(t, err, "ttl must be positive: "+ttl.String())
+		assert.False(t, stored)
+	}
+
+	// of concurrent calls exactly one takes the key
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	for range 32 {
+		wg.Go(func() {
+			stored, err := p.SetIfAbsent(ctx, key, time.Minute)
+			assert.NoError(t, err)
+			if stored {
+				wins.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, int32(1), wins.Load())
+	require.NoError(t, p.Delete(ctx, key))
+}
+
+// A store that cannot be reached is an error, never a stored key: the
+// caller, such as a replay check, must fail closed.
+func TestRedisSetIfAbsentUnreachable(t *testing.T) {
+	t.Parallel()
+	p, err := cache.NewRedisProvider(cache.RedisConfig{
+		Server: "redis://127.0.0.1:1/0",
+	}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, p.Close()) })
+
+	stored, err := p.SetIfAbsent(t.Context(), "key", time.Minute)
+	require.ErrorContains(t, err, "failed to set key: /key: ")
+	assert.False(t, stored)
 }
 
 // pubsubTimeout bounds every wait in pubsubTest; a Redis round trip is

@@ -93,7 +93,8 @@ type Config struct {
 	IdentityMap *roles.IdentityMap `json:"identity_map" yaml:"identity_map"`
 
 	// Authz configures path/role based authorization (see restserver/authz).
-	// It is only activated when at least one of Allow, AllowAny or AllowAnyRole is set.
+	// It is only activated when at least one of Allow, AllowAny,
+	// AllowAnyExact or AllowAnyRole is set.
 	Authz *authz.Config `json:"authz" yaml:"authz"`
 
 	// CORS contains configuration for CORS.

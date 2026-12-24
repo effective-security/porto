@@ -183,7 +183,12 @@ func TestStrictRejectsInvalidCredentials(t *testing.T) {
 			cfg := tt.cfg
 			cfg.Strict = strict
 			cfg.DebugLogs = true
-			p, err := roles.New(&cfg, mockJWT{})
+			// the token is checked before the proof, which must be bound to it
+			p, err := roles.New(&cfg, mockJWT{
+				claims: jwt.MapClaims{
+					"cnf": map[string]any{"jkt": "thumbprint"},
+				},
+			})
 			require.NoError(t, err)
 
 			r, err := http.NewRequest(http.MethodPost, "https://api.test/v1/items", nil)

@@ -195,6 +195,36 @@ func TestStartEmptyHTTPS(t *testing.T) {
 	assert.Equal(t, "EmptyHTTPS", srv.Name())
 }
 
+// allow_any_exact is enough to turn authorization on: the listed path is
+// served and a path without a rule is denied, not looked up.
+func TestServerAuthzExactOnly(t *testing.T) {
+	t.Parallel()
+	cfg := &gserver.Config{
+		ListenURLs: []string{"http://127.0.0.1:0"},
+		Services:   []string{"test"},
+		Authz: &authz.Config{
+			AllowAnyExact: []string{"/status"},
+		},
+	}
+	c := mockappcontainer.NewBuilder().
+		WithDiscovery(discovery.New()).
+		Container()
+	srv, err := gserver.Start("ExactOnly", cfg, c, map[string]gserver.ServiceFactory{
+		"test": testServiceFactory,
+	})
+	require.NoError(t, err)
+	t.Cleanup(srv.Close)
+
+	base := "http://" + srv.(*gserver.Server).Listeners[0].Addr().String()
+	code, herr := getJSONError(t, base+"/status")
+	assert.Equal(t, http.StatusOK, code)
+	assert.Nil(t, herr)
+	code, herr = getJSONError(t, base+"/status/more")
+	assert.Equal(t, http.StatusUnauthorized, code)
+	require.NotNil(t, herr)
+	assert.Equal(t, httperror.CodeUnauthorized, herr.Code)
+}
+
 type tservice struct{}
 
 // Name returns the service name

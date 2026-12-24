@@ -22,7 +22,7 @@ if err != nil {
 
 The JSON wire format is \{"code": "...", "message": "...", "request\_id": "..."\}; ManyError adds an "errors" map keyed by field or item.
 
-Code\* constants list the well\-known codes. HTTPStatusFromRPC, NewGrpc, NewFromPb and Status convert between gRPC codes and HTTP statuses using the Google API error mapping: Unauthenticated is 401 \(Unauthorized\) and PermissionDenied is 403 \(Forbidden\). GRPCStatus attaches the Code as a status detail, so request\_too\_large, sent as ResourceExhausted, converts back to 413 rather than 429.
+Code\* constants list the well\-known codes. HTTPStatusFromRPC, NewGrpc, NewFromPb and Status convert between gRPC codes and HTTP statuses using the Google API error mapping: Unauthenticated is 401 \(Unauthorized\) and PermissionDenied is 403 \(Forbidden\). GRPCStatus attaches the Code as a status detail, so request\_too\_large, sent as ResourceExhausted, converts back to 413 rather than 429, and FailedPrecondition, a 409 conflict sent with that gRPC code, back to 409 rather than 400.
 
 WriteHTTPResponse never modifies the error it writes, so Error values may be built once and shared across requests.
 
@@ -43,6 +43,7 @@ WriteHTTPResponse never modifies the error it writes, so Error values may be bui
   - [func BadNonce\(msgFormat string, vals ...any\) \*Error](<#BadNonce>)
   - [func Conflict\(msgFormat string, vals ...any\) \*Error](<#Conflict>)
   - [func ContentLengthRequired\(\) \*Error](<#ContentLengthRequired>)
+  - [func FailedPrecondition\(msgFormat string, vals ...any\) \*Error](<#FailedPrecondition>)
   - [func FailedToReadRequestBody\(msgFormat string, vals ...any\) \*Error](<#FailedToReadRequestBody>)
   - [func Forbidden\(msgFormat string, vals ...any\) \*Error](<#Forbidden>)
   - [func FromOAuth\(code, descr string\) \*Error](<#FromOAuth>)
@@ -139,7 +140,7 @@ const (
 ```
 
 <a name="CorrelationID"></a>
-## func [CorrelationID](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L132>)
+## func [CorrelationID](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L147>)
 
 ```go
 func CorrelationID(err error) string
@@ -148,7 +149,7 @@ func CorrelationID(err error) string
 CorrelationID extracts the correlation ID from an \*Error or from the detail attached by Error.GRPCStatus to a gRPC status error; "" if none.
 
 <a name="GRPCCode"></a>
-## func [GRPCCode](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L185>)
+## func [GRPCCode](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L200>)
 
 ```go
 func GRPCCode(err error) codes.Code
@@ -157,7 +158,7 @@ func GRPCCode(err error) codes.Code
 GRPCCode returns the status code of a gRPC error, or codes.Internal for errors that carry no status.
 
 <a name="GRPCMessage"></a>
-## func [GRPCMessage](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L176>)
+## func [GRPCMessage](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L191>)
 
 ```go
 func GRPCMessage(err error) string
@@ -175,7 +176,7 @@ func HTTPStatusFromRPC(c codes.Code) int
 HTTPStatusFromRPC maps a gRPC status code to an HTTP status following the Google API error model; unknown codes map to 0.
 
 <a name="IsInvalidModel"></a>
-## func [IsInvalidModel](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L306>)
+## func [IsInvalidModel](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L334>)
 
 ```go
 func IsInvalidModel(err error) bool
@@ -184,7 +185,7 @@ func IsInvalidModel(err error) bool
 IsInvalidModel reports whether the error text contains "invalid model".
 
 <a name="IsInvalidRequestError"></a>
-## func [IsInvalidRequestError](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L313>)
+## func [IsInvalidRequestError](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L341>)
 
 ```go
 func IsInvalidRequestError(err error, errStrings ...string) bool
@@ -193,7 +194,7 @@ func IsInvalidRequestError(err error, errStrings ...string) bool
 IsInvalidRequestError reports whether err \(or any of errStrings\) looks like a client error, by substring match on "invalid", "Invalid", "bad" or "400".
 
 <a name="IsNotFound"></a>
-## func [IsNotFound](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L352>)
+## func [IsNotFound](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L380>)
 
 ```go
 func IsNotFound(err error, errStrings ...string) bool
@@ -202,7 +203,7 @@ func IsNotFound(err error, errStrings ...string) bool
 IsNotFound reports whether err is an xdb not\-found error, or whether err \(or any of errStrings\) contains "not found", "Not Found" or "404".
 
 <a name="IsTimeout"></a>
-## func [IsTimeout](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L330>)
+## func [IsTimeout](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L358>)
 
 ```go
 func IsTimeout(err error, errStrings ...string) bool
@@ -211,7 +212,7 @@ func IsTimeout(err error, errStrings ...string) bool
 IsTimeout reports whether err is context.DeadlineExceeded or context.Canceled, or whether err \(or any of errStrings\) contains a timeout/deadline/cancel substring.
 
 <a name="Status"></a>
-## func [Status](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L375>)
+## func [Status](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L403>)
 
 ```go
 func Status(err error) int
@@ -246,7 +247,7 @@ type Error struct {
 ```
 
 <a name="AccountNotFound"></a>
-### func [AccountNotFound](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L211>)
+### func [AccountNotFound](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L220>)
 
 ```go
 func AccountNotFound(msgFormat string, vals ...any) *Error
@@ -255,7 +256,7 @@ func AccountNotFound(msgFormat string, vals ...any) *Error
 AccountNotFound returns Error instance with AccountNotFound code
 
 <a name="BadNonce"></a>
-### func [BadNonce](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L146>)
+### func [BadNonce](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L155>)
 
 ```go
 func BadNonce(msgFormat string, vals ...any) *Error
@@ -264,7 +265,7 @@ func BadNonce(msgFormat string, vals ...any) *Error
 BadNonce returns Error instance with BadNonce code
 
 <a name="Conflict"></a>
-### func [Conflict](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L221>)
+### func [Conflict](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L230>)
 
 ```go
 func Conflict(msgFormat string, vals ...any) *Error
@@ -273,7 +274,7 @@ func Conflict(msgFormat string, vals ...any) *Error
 Conflict returns Error instance with Conflict code
 
 <a name="ContentLengthRequired"></a>
-### func [ContentLengthRequired](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L166>)
+### func [ContentLengthRequired](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L175>)
 
 ```go
 func ContentLengthRequired() *Error
@@ -281,8 +282,17 @@ func ContentLengthRequired() *Error
 
 ContentLengthRequired returns Error instance with ContentLengthRequired code
 
+<a name="FailedPrecondition"></a>
+### func [FailedPrecondition](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L240>)
+
+```go
+func FailedPrecondition(msgFormat string, vals ...any) *Error
+```
+
+FailedPrecondition returns the error of a request that the state of a resource refuses, and that the caller can make pass by changing that state: HTTP 409 with the conflict code, as Conflict, and the gRPC code FailedPrecondition, where Conflict has AlreadyExists. A Go client that converts it with NewFromPb, Wrap or Status gets the 409 back. An error made with NewGrpc\(codes.FailedPrecondition, ...\) is HTTP 400.
+
 <a name="FailedToReadRequestBody"></a>
-### func [FailedToReadRequestBody](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L181>)
+### func [FailedToReadRequestBody](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L190>)
 
 ```go
 func FailedToReadRequestBody(msgFormat string, vals ...any) *Error
@@ -291,7 +301,7 @@ func FailedToReadRequestBody(msgFormat string, vals ...any) *Error
 FailedToReadRequestBody returns Error instance with FailedToReadRequestBody code
 
 <a name="Forbidden"></a>
-### func [Forbidden](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L201>)
+### func [Forbidden](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L210>)
 
 ```go
 func Forbidden(msgFormat string, vals ...any) *Error
@@ -309,7 +319,7 @@ func FromOAuth(code, descr string) *Error
 FromOAuth converts an OAuth 2.0 error response \(RFC 6749 "error" and "error\_description"\) into an \*Error whose Code is the OAuth error code and whose HTTP status is 400, 401, 500 or 503 depending on the code.
 
 <a name="InvalidContentType"></a>
-### func [InvalidContentType](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L161>)
+### func [InvalidContentType](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L170>)
 
 ```go
 func InvalidContentType(msgFormat string, vals ...any) *Error
@@ -318,7 +328,7 @@ func InvalidContentType(msgFormat string, vals ...any) *Error
 InvalidContentType returns Error instance with InvalidContentType code
 
 <a name="InvalidJSON"></a>
-### func [InvalidJSON](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L141>)
+### func [InvalidJSON](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L150>)
 
 ```go
 func InvalidJSON(msgFormat string, vals ...any) *Error
@@ -327,7 +337,7 @@ func InvalidJSON(msgFormat string, vals ...any) *Error
 InvalidJSON returns Error instance with InvalidJSON code
 
 <a name="InvalidParam"></a>
-### func [InvalidParam](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L136>)
+### func [InvalidParam](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L145>)
 
 ```go
 func InvalidParam(msgFormat string, vals ...any) *Error
@@ -336,7 +346,7 @@ func InvalidParam(msgFormat string, vals ...any) *Error
 InvalidParam returns Error instance with InvalidParam code
 
 <a name="InvalidRequest"></a>
-### func [InvalidRequest](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L151>)
+### func [InvalidRequest](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L160>)
 
 ```go
 func InvalidRequest(msgFormat string, vals ...any) *Error
@@ -345,7 +355,7 @@ func InvalidRequest(msgFormat string, vals ...any) *Error
 InvalidRequest returns Error instance with InvalidRequest code
 
 <a name="Malformed"></a>
-### func [Malformed](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L156>)
+### func [Malformed](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L165>)
 
 ```go
 func Malformed(msgFormat string, vals ...any) *Error
@@ -372,16 +382,16 @@ func NewFromCtx(ctx context.Context, status int, code string, msgFormat string, 
 NewFromCtx is New plus WithContext: the RequestID is taken from the correlation ID in ctx.
 
 <a name="NewFromPb"></a>
-### func [NewFromPb](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L66>)
+### func [NewFromPb](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L81>)
 
 ```go
 func NewFromPb(err error) *Error
 ```
 
-NewFromPb converts an error received from a gRPC call into an \*Error: an \*Error is returned as is, a status error is mapped by code \(keeping the correlation ID detail, see CorrelationID, and restoring HTTP 413 request\_too\_large from the code detail\), anything else becomes a 500 unexpected error with the original as cause.
+NewFromPb converts an error received from a gRPC call into an \*Error: an \*Error is returned as is, a status error is mapped by code \(keeping the correlation ID detail, see CorrelationID, and restoring HTTP 413 request\_too\_large and the HTTP 409 conflict of FailedPrecondition from the code detail\), anything else becomes a 500 unexpected error with the original as cause.
 
 <a name="NewGrpc"></a>
-### func [NewGrpc](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L49>)
+### func [NewGrpc](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L63>)
 
 ```go
 func NewGrpc(code codes.Code, msgFormat string, vals ...any) *Error
@@ -390,7 +400,7 @@ func NewGrpc(code codes.Code, msgFormat string, vals ...any) *Error
 NewGrpc returns an \*Error for the gRPC code, with HTTPStatus and Code derived from it via HTTPStatusFromRPC.
 
 <a name="NewGrpcFromCtx"></a>
-### func [NewGrpcFromCtx](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L31>)
+### func [NewGrpcFromCtx](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L45>)
 
 ```go
 func NewGrpcFromCtx(ctx context.Context, code codes.Code, msgFormat string, vals ...any) *Error
@@ -399,7 +409,7 @@ func NewGrpcFromCtx(ctx context.Context, code codes.Code, msgFormat string, vals
 NewGrpcFromCtx returns an \*Error for the gRPC code with the HTTP status and Code derived from it, and RequestID taken from ctx.
 
 <a name="NotFound"></a>
-### func [NotFound](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L171>)
+### func [NotFound](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L180>)
 
 ```go
 func NotFound(msgFormat string, vals ...any) *Error
@@ -408,7 +418,7 @@ func NotFound(msgFormat string, vals ...any) *Error
 NotFound returns Error instance with NotFound code
 
 <a name="NotReady"></a>
-### func [NotReady](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L216>)
+### func [NotReady](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L225>)
 
 ```go
 func NotReady(msgFormat string, vals ...any) *Error
@@ -417,7 +427,7 @@ func NotReady(msgFormat string, vals ...any) *Error
 NotReady returns Error instance with NotReady code
 
 <a name="RateLimitExceeded"></a>
-### func [RateLimitExceeded](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L186>)
+### func [RateLimitExceeded](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L195>)
 
 ```go
 func RateLimitExceeded(msgFormat string, vals ...any) *Error
@@ -426,7 +436,7 @@ func RateLimitExceeded(msgFormat string, vals ...any) *Error
 RateLimitExceeded returns Error instance with RateLimitExceeded code
 
 <a name="RequestTooLarge"></a>
-### func [RequestTooLarge](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L176>)
+### func [RequestTooLarge](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L185>)
 
 ```go
 func RequestTooLarge(msgFormat string, vals ...any) *Error
@@ -435,7 +445,7 @@ func RequestTooLarge(msgFormat string, vals ...any) *Error
 RequestTooLarge returns an HTTP 413 error with the request\_too\_large code.
 
 <a name="Timeout"></a>
-### func [Timeout](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L226>)
+### func [Timeout](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L247>)
 
 ```go
 func Timeout(msgFormat string, vals ...any) *Error
@@ -444,7 +454,7 @@ func Timeout(msgFormat string, vals ...any) *Error
 Timeout returns Error instance with RequestTimeout code
 
 <a name="TooEarly"></a>
-### func [TooEarly](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L191>)
+### func [TooEarly](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L200>)
 
 ```go
 func TooEarly(msgFormat string, vals ...any) *Error
@@ -453,7 +463,7 @@ func TooEarly(msgFormat string, vals ...any) *Error
 TooEarly returns Error instance with TooEarly code
 
 <a name="Unauthorized"></a>
-### func [Unauthorized](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L206>)
+### func [Unauthorized](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L215>)
 
 ```go
 func Unauthorized(msgFormat string, vals ...any) *Error
@@ -462,7 +472,7 @@ func Unauthorized(msgFormat string, vals ...any) *Error
 Unauthorized returns Error instance with Unauthorized code
 
 <a name="Unexpected"></a>
-### func [Unexpected](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L196>)
+### func [Unexpected](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L205>)
 
 ```go
 func Unexpected(msgFormat string, vals ...any) *Error
@@ -471,16 +481,16 @@ func Unexpected(msgFormat string, vals ...any) *Error
 Unexpected returns Error instance with Unexpected code
 
 <a name="Wrap"></a>
-### func [Wrap](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L236>)
+### func [Wrap](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L259>)
 
 ```go
 func Wrap(err error, msgAndArgs ...any) *Error
 ```
 
-Wrap converts any error into an \*Error. An \*Error or \*ManyError found via errors.As is preserved \(returned as is when msgAndArgs is empty\); a gRPC status error is mapped through HTTPStatusFromRPC; otherwise the error text is classified with IsNotFound \(404\), IsInvalidRequestError \(400\), IsTimeout \(408\) or Unexpected \(500\). msgAndArgs optionally override the message: a single string, or a format string followed by arguments.
+Wrap converts any error into an \*Error. An \*Error or \*ManyError found via errors.As is preserved \(returned as is when msgAndArgs is empty\); a gRPC status error found the same way is mapped through HTTPStatusFromRPC and keeps its message, and err with the context added to it is the cause; otherwise the error text is classified with IsNotFound \(404\), IsInvalidRequestError \(400\), IsTimeout \(408\) or Unexpected \(500\). msgAndArgs optionally override the message: a single string, or a format string followed by arguments.
 
 <a name="WrapWithCtx"></a>
-### func [WrapWithCtx](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L275>)
+### func [WrapWithCtx](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L303>)
 
 ```go
 func WrapWithCtx(ctx context.Context, err error, msgAndArgs ...any) *Error
@@ -489,7 +499,7 @@ func WrapWithCtx(ctx context.Context, err error, msgAndArgs ...any) *Error
 WrapWithCtx is Wrap followed by WithContext\(ctx\).
 
 <a name="Error.Cause"></a>
-### func \(\*Error\) [Cause](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L107>)
+### func \(\*Error\) [Cause](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L116>)
 
 ```go
 func (e *Error) Cause() error
@@ -498,7 +508,7 @@ func (e *Error) Cause() error
 Cause returns the underlying error set with WithCause, or nil.
 
 <a name="Error.CorrelationID"></a>
-### func \(\*Error\) [CorrelationID](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L91>)
+### func \(\*Error\) [CorrelationID](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L100>)
 
 ```go
 func (e *Error) CorrelationID() string
@@ -507,7 +517,7 @@ func (e *Error) CorrelationID() string
 CorrelationID implements the Correlation interface, and returns request ID
 
 <a name="Error.Error"></a>
-### func \(\*Error\) [Error](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L96>)
+### func \(\*Error\) [Error](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L105>)
 
 ```go
 func (e *Error) Error() string
@@ -516,7 +526,7 @@ func (e *Error) Error() string
 Error implements the standard error interface
 
 <a name="Error.GRPCStatus"></a>
-### func \(\*Error\) [GRPCStatus](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L88>)
+### func \(\*Error\) [GRPCStatus](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/rpc.go#L103>)
 
 ```go
 func (e *Error) GRPCStatus() *status.Status
@@ -525,7 +535,7 @@ func (e *Error) GRPCStatus() *status.Status
 GRPCStatus returns the gRPC status for the error \(RPCStatus and Message\), attaching the Code and RequestID as details so NewFromPb and CorrelationID can recover them on the client side. It makes \*Error usable as a gRPC handler return value.
 
 <a name="Error.Is"></a>
-### func \(\*Error\) [Is](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L127>)
+### func \(\*Error\) [Is](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L136>)
 
 ```go
 func (e *Error) Is(target error) bool
@@ -534,7 +544,7 @@ func (e *Error) Is(target error) bool
 Is reports whether target is an \*Error with identical Code and Message, for use with errors.Is.
 
 <a name="Error.Unwrap"></a>
-### func \(\*Error\) [Unwrap](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L114>)
+### func \(\*Error\) [Unwrap](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L123>)
 
 ```go
 func (e *Error) Unwrap() error
@@ -561,7 +571,7 @@ func (e *Error) WithContext(ctx context.Context) *Error
 WithContext records ctx on the error and copies its correlation ID into RequestID. It mutates and returns the receiver.
 
 <a name="Error.WriteHTTPResponse"></a>
-### func \(\*Error\) [WriteHTTPResponse](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L394>)
+### func \(\*Error\) [WriteHTTPResponse](<https://github.com/effective-security/porto/blob/main/xhttp/httperror/errors.go#L422>)
 
 ```go
 func (e *Error) WriteHTTPResponse(w http.ResponseWriter, r *http.Request)

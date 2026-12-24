@@ -86,6 +86,7 @@ func testGRPCDPoP(t *testing.T, tc dpopTestCase) {
 			DPoP: roles.JWTIdentityMap{
 				Enabled:                  true,
 				DefaultAuthenticatedRole: roles.DPoPUserRoleName,
+				RequireATH:               true,
 			},
 		},
 	}
@@ -103,6 +104,7 @@ func testGRPCDPoP(t *testing.T, tc dpopTestCase) {
 	}
 	observed := make(chan identity.Identity, 3)
 	srv, err := gserver.Start("dpop", cfg, container, factories,
+		gserver.WithDPoPReplayCache(dpop.NewMemoryReplayCache(0)),
 		gserver.WithUnaryServerInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			observed <- identity.FromContext(ctx).Identity()
 			return handler(ctx, req)
