@@ -99,4 +99,17 @@ type JWTIdentityMap struct {
 	TenantClaim string `json:"tenant_claim" yaml:"tenant_claim"`
 	// Roles maps a role name to a list of RoleClaim values (by default emails)
 	Roles map[string][]string `json:"roles" yaml:"roles"`
+
+	// RequireATH refuses a DPoP proof without the hash of the access token
+	// it is sent with (the ath claim, RFC 9449 §4.2). Porto's clients send
+	// it; set RequireATH once every client does. When it is not set, a hash
+	// that is present must still match. Only for IdentityMap.DPoP.
+	RequireATH bool `json:"require_ath,omitempty" yaml:"require_ath,omitempty"`
+	// ExternalURL is the origin, http(s)://host[:port], that clients reach
+	// this server by. DPoP proofs must name it, for REST, gRPC and gRPC-Web,
+	// whatever scheme and host the request has, which the client chooses.
+	// Set it for a server behind a proxy that changes them and for a
+	// plain-HTTP server. When it is empty, the request names the origin.
+	// Only for IdentityMap.DPoP.
+	ExternalURL string `json:"external_url,omitempty" yaml:"external_url,omitempty"`
 }

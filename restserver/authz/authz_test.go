@@ -3,6 +3,7 @@ package authz
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -467,6 +468,172 @@ func TestConfig_Handler(t *testing.T) {
 	testHandler("/alice/more", false)
 	testHandler("/somewhereElse", false)
 	testHandler("/", false)
+}
+
+func TestConfig_AllowAnyExact(t *testing.T) {
+	t.Parallel()
+	const guest = identity.GuestRoleName
+
+	for _, tc := range []struct {
+		name    string
+		cfg     Config
+		role    string
+		allowed []string
+		denied  []string
+	}{
+		{
+			name:    "root alone",
+			cfg:     Config{AllowAnyExact: []string{"/"}},
+			role:    guest,
+			allowed: []string{"/"},
+			denied:  []string{"/v1", "/index.html", "//"},
+		},
+		{
+			name: "a parent keeps its children",
+			cfg: Config{
+				AllowAnyExact: []string{"/v1/items"},
+				Allow:         []string{"/v1:bob"},
+			},
+			role:    "bob",
+			allowed: []string{"/v1", "/v1/items", "/v1/items/1", "/v1/other"},
+			denied:  []string{"/"},
+		},
+		{
+			name: "guest under a rule for a role",
+			cfg: Config{
+				AllowAnyExact: []string{"/v1/items"},
+				Allow:         []string{"/v1:bob"},
+			},
+			role:    guest,
+			allowed: []string{"/v1/items"},
+			denied:  []string{"/v1", "/v1/items/", "/v1/items/1", "/v1/itemsets"},
+		},
+		{
+			name: "wins over a rule for the same path",
+			cfg: Config{
+				AllowAnyExact: []string{"/v1/items"},
+				Allow:         []string{"/v1/items:bob"},
+			},
+			role:    guest,
+			allowed: []string{"/v1/items"},
+			denied:  []string{"/v1/items/1"},
+		},
+		{
+			name:    "a trailing slash is another path",
+			cfg:     Config{AllowAnyExact: []string{"/docs/"}},
+			role:    guest,
+			allowed: []string{"/docs/"},
+			denied:  []string{"/docs", "/docs/a"},
+		},
+		{
+			name: "gRPC method",
+			cfg: Config{
+				AllowAnyExact: []string{"/pb.Status/Version"},
+				AllowAnyRole:  []string{"/pb.Status"},
+			},
+			role:    guest,
+			allowed: []string{"/pb.Status/Version"},
+			denied:  []string{"/pb.Status/Server", "/pb.Status"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.cfg.LogAllowedAny = true
+			tc.cfg.LogDenied = true
+			c, err := New(&tc.cfg)
+			require.NoError(t, err)
+			c.SetRoleMapper(roleMapper(tc.role))
+			c.SetGRPCRoleMapper(gRPCRoleMapper(tc.role))
+			h, err := c.NewHandler(http.HandlerFunc(testHTTPHandler))
+			require.NoError(t, err)
+			unary := c.NewUnaryInterceptor()
+
+			check := func(path string, allowed bool) {
+				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				r.URL.Path = path
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				assert.Equal(t, allowed, w.Code == http.StatusOK, "HTTP %s: %d", path, w.Code)
+
+				_, err := unary(t.Context(), nil, &grpc.UnaryServerInfo{FullMethod: path},
+					func(context.Context, any) (any, error) { return nil, nil })
+				assert.Equal(t, allowed, err == nil, "gRPC %s: %v", path, err)
+			}
+			for _, path := range tc.allowed {
+				check(path, true)
+			}
+			for _, path := range tc.denied {
+				check(path, false)
+			}
+		})
+	}
+}
+
+// http.ServeMux splits the escaped path into segments and then decodes them,
+// so "/docs%2Findex" is one segment there although its decoded path is that
+// of the exact rule.
+func TestConfig_AllowAnyExactEscapedPath(t *testing.T) {
+	t.Parallel()
+	c, err := New(&Config{AllowAnyExact: []string{"/docs/index"}})
+	require.NoError(t, err)
+	c.SetRoleMapper(roleMapper(identity.GuestRoleName))
+
+	mux := http.NewServeMux()
+	for _, pattern := range []string{"/docs/index", "/{id}"} {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(pattern))
+		})
+	}
+	h, err := c.NewHandler(mux)
+	require.NoError(t, err)
+
+	for target, handler := range map[string]string{
+		"/docs/index":          "/docs/index",
+		"/docs/%69ndex":        "/docs/index", // the same segments
+		"/docs/index?a=%2F":    "/docs/index",
+		"/other":               "",
+		"/docs%2Findex":        "",
+		"/docs%2findex":        "",
+		"/%64ocs%2Findex":      "",
+		"/docs%2Findex/":       "",
+		"/docs/index%2F":       "",
+		"/docs/index%2Fsecret": "",
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+		if handler == "" {
+			assert.Equal(t, http.StatusUnauthorized, w.Code, target)
+			assert.NotContains(t, w.Body.String(), "{id}", target)
+			continue
+		}
+		assert.Equal(t, http.StatusOK, w.Code, target)
+		assert.Equal(t, handler, w.Body.String(), target)
+	}
+}
+
+func TestConfig_AllowAnyExactYAML(t *testing.T) {
+	t.Parallel()
+	var cfg Config
+	require.NoError(t, yaml.Unmarshal([]byte("allow_any_exact: [/, /favicon.ico]"), &cfg))
+	assert.Equal(t, []string{"/", "/favicon.ico"}, cfg.AllowAnyExact)
+
+	c, err := New(&cfg)
+	require.NoError(t, err)
+	assert.Contains(t, c.treeAsText(), "exact: / [Any]\nexact: /favicon.ico [Any]\n")
+
+	// a clone does not follow the original
+	clone := c.Clone()
+	c.AllowAnyExact("/later")
+	guest := identity.NewIdentity(identity.GuestRoleName, "", "", nil, "", "", identity.MethodNone)
+	assert.True(t, c.isAllowed(ctx, "/later", "test", guest))
+	assert.False(t, clone.isAllowed(ctx, "/later", "test", guest))
+	assert.True(t, clone.isAllowed(ctx, "/", "test", guest))
+
+	assert.PanicsWithValue(t, "Invalid path supplied to AllowAnyExact bob", func() { c.AllowAnyExact("bob") })
+	for _, path := range []string{"", "bob"} {
+		_, err = New(&Config{AllowAnyExact: []string{path}})
+		require.EqualError(t, err, fmt.Sprintf("not valid Authz allow_any_exact path: %q", path))
+	}
 }
 
 func TestConfig_Handler_Denied(t *testing.T) {

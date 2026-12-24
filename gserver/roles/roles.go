@@ -68,6 +68,7 @@ const (
 	// schemeHTTPS is the scheme assumed for DPoP proof URIs and required for
 	// STS presigned URLs.
 	schemeHTTPS = "https"
+	schemeHTTP  = "http"
 	// authorityDelimiters are the URI delimiters that cannot appear in a
 	// host[:port] authority.
 	authorityDelimiters = "/?#@"
@@ -112,6 +113,11 @@ type provider struct {
 	awsRoles  map[string]string
 	jwt       jwt.Parser
 
+	// dpopOrigin has the scheme and host of DPoP.ExternalURL, nil without it.
+	dpopOrigin *url.URL
+	// replayCache records the accepted DPoP proofs; nil accepts replays.
+	replayCache dpop.ReplayCache
+
 	// sts is the client for STS lookups; tests replace it.
 	sts *http.Client
 	// awsCache holds successful lookups by presigned URL for awsTTL (without
@@ -149,12 +155,37 @@ type awsLookup struct {
 	canceled bool
 }
 
+// Option customizes the IdentityProvider returned by New.
+type Option func(*provider)
+
+// WithReplayCache refuses a DPoP proof that was used before: each accepted
+// proof is recorded in cache, after its access token was verified, and a
+// proof that is recorded already, or that cache fails to record, is refused.
+// Servers that accept the same tokens share one store:
+//
+//	replay, err := dpop.NewSharedReplayCache(cacheProvider, dpop.SharedReplayCacheConfig{})
+//
+// where cacheProvider is a cache.Provider over Redis. Without this option a
+// proof can be replayed while it is valid.
+func WithReplayCache(cache dpop.ReplayCache) Option {
+	return func(p *provider) {
+		p.replayCache = cache
+	}
+}
+
 // New returns an IdentityProvider for the given map. jwt is required when
 // JWT or DPoP is enabled and may be nil otherwise; cookies.csrf is required
 // when JWT is enabled with cookies.auth. Missing claim names default to
 // DefaultSubjectClaim, DefaultRoleClaim and DefaultTenantClaim.
 // The provider is safe for concurrent use.
-func New(config *IdentityMap, jwt jwt.Parser) (IdentityProvider, error) {
+func New(config *IdentityMap, jwt jwt.Parser, opts ...Option) (IdentityProvider, error) {
+	if config.JWT.RequireATH || config.JWT.ExternalURL != "" {
+		return nil, errors.New("jwt: require_ath and external_url are settings of jwt_dpop")
+	}
+	dpopOrigin, err := parseOrigin(config.DPoP.ExternalURL)
+	if err != nil {
+		return nil, errors.WithMessage(err, "jwt_dpop: external_url must be http(s)://host[:port]")
+	}
 	if config.JWT.Enabled && config.Cookies.Auth != "" && config.Cookies.CSRF == "" {
 		return nil, errors.New("cookies: csrf is required when auth is set")
 	}
@@ -178,6 +209,10 @@ func New(config *IdentityMap, jwt jwt.Parser) (IdentityProvider, error) {
 		awsTTL:      tcredentials.CacheTTL,
 		awsFailures: awsFailures,
 		awsLookups:  make(map[string]*awsLookup),
+		dpopOrigin:  dpopOrigin,
+	}
+	for _, opt := range opts {
+		opt(prov)
 	}
 
 	if config.AWS.Enabled {
@@ -360,14 +395,7 @@ func (p *provider) IdentityFromRequest(r *http.Request) (identity.Identity, erro
 
 	if authHeader != "" && p.config.DPoP.Enabled && strings.EqualFold(typ, dpopTokenType) {
 		phdr := r.Header.Get(dpop.HTTPHeader)
-		u := r.URL
-		coreURL := url.URL{
-			Scheme: cmp.Or(u.Scheme, schemeHTTPS),
-			Host:   cmp.Or(u.Host, r.Host),
-			Path:   u.Path,
-		}
-
-		id, err = p.dpopIdentity(ctx, phdr, r.Method, coreURL.String(), token, dpopTokenType)
+		id, err = p.dpopIdentity(ctx, phdr, r.Method, p.requestDPoPURI(r), token, dpopTokenType)
 		if err == nil {
 			return id, nil
 		} else if p.config.Strict {
@@ -471,7 +499,7 @@ func (p *provider) IdentityFromContext(ctx context.Context, uri string) (identit
 		if token != "" && p.config.DPoP.Enabled &&
 			strings.EqualFold(typ, dpopTokenType) && len(dhdr) > 0 {
 			var id identity.Identity
-			proofURI, err := grpcDPoPURI(md, uri)
+			proofURI, err := p.grpcDPoPURI(md, uri)
 			if err == nil {
 				id, err = p.dpopIdentity(ctx, dhdr[0], http.MethodPost, proofURI, token, dpopTokenType)
 			}
@@ -623,13 +651,61 @@ func checkCSRF(headerToken, cookieToken string) error {
 	return nil
 }
 
-// grpcDPoPURI returns the URI a gRPC DPoP proof must name in htu:
+// parseOrigin parses http(s)://host[:port]; it returns nil for an empty value.
+// The errors do not repeat the value, which may hold credentials.
+func parseOrigin(origin string) (*url.URL, error) {
+	if origin == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		// the reason can quote a part of a password as a port
+		return nil, errors.New("malformed URL")
+	}
+	if u.Scheme != schemeHTTPS && u.Scheme != schemeHTTP {
+		return nil, errors.New("the scheme must be http or https")
+	}
+	if u.Hostname() == "" {
+		return nil, errors.New("the host is missing")
+	}
+	if (u.Path != "" && u.Path != "/") ||
+		*u != (url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}) {
+		return nil, errors.New("only a scheme, a host and a port are allowed")
+	}
+	u.Path = ""
+	return u, nil
+}
+
+// requestDPoPURI returns the URI a DPoP proof of an HTTP request must name
+// in htu: the request path under ExternalURL, or else under the scheme
+// (https when the URL has none) and host of the request.
+func (p *provider) requestDPoPURI(r *http.Request) string {
+	u := url.URL{
+		Scheme:  cmp.Or(r.URL.Scheme, schemeHTTPS),
+		Host:    cmp.Or(r.URL.Host, r.Host),
+		Path:    r.URL.Path,
+		RawPath: r.URL.RawPath,
+	}
+	if p.dpopOrigin != nil {
+		u.Scheme = p.dpopOrigin.Scheme
+		u.Host = p.dpopOrigin.Host
+	}
+	return u.String()
+}
+
+// grpcDPoPURI returns the URI a gRPC DPoP proof must name in htu: the full
+// method path under ExternalURL, or else
 // https://<incoming :authority><full method path>. :authority arrives
 // escaped (grpc-go sends an IPv6 zone as %25), so it is parsed, as the
 // client parses grpc-go's audience, instead of being copied into
 // url.URL.Host, which would escape it twice. It must be host[:port] only;
 // the method is set as the path after parsing.
-func grpcDPoPURI(md metadata.MD, method string) (string, error) {
+func (p *provider) grpcDPoPURI(md metadata.MD, method string) (string, error) {
+	if p.dpopOrigin != nil {
+		u := *p.dpopOrigin
+		u.Path = method
+		return u.String(), nil
+	}
 	authority := md.Get(header.Authority)
 	if len(authority) != 1 || authority[0] == "" {
 		return "", errors.New("dpop: exactly one non-empty :authority is required")
@@ -648,31 +724,62 @@ func grpcDPoPURI(md metadata.MD, method string) (string, error) {
 	return u.String(), nil
 }
 
-func (p *provider) dpopIdentity(ctx context.Context, phdr, method, uri string, auth, tokenType string) (identity.Identity, error) {
-	res, err := dpop.VerifyClaims(dpop.VerifyConfig{}, phdr, method, uri)
+// hasAccessTokenHash returns true if the proof has an ath claim, whatever its
+// value: an empty or null one is not a missing one. The proof is not verified
+// yet, so the result may only add a check. It is true for a proof that cannot
+// be read, which leaves the decision to the verifier.
+func hasAccessTokenHash(phdr string) bool {
+	_, rest, _ := strings.Cut(phdr, ".")
+	payload, _, _ := strings.Cut(rest, ".")
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
 	if err != nil {
-		return nil, err
+		return true
 	}
+	var claims map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &claims); err != nil {
+		return true
+	}
+	_, ok := claims[dpop.ClaimAccessTokenHash]
+	return ok
+}
 
-	var claims jwt.MapClaims
+// dpopIdentity verifies the access token auth and then the proof phdr for a
+// request with method and uri. The order matters: the proof is recorded in
+// the replay cache, where a client without a valid token must not be able to
+// take room. It must run once for a request, since a second run would refuse
+// the proof as a replay.
+func (p *provider) dpopIdentity(ctx context.Context, phdr, method, uri string, auth, tokenType string) (identity.Identity, error) {
 	cfg := jwt.VerifyConfig{
 		ExpectedIssuer: p.config.DPoP.Issuer,
 	}
 	if p.config.DPoP.Audience != "" {
 		cfg.ExpectedAudience = []string{p.config.DPoP.Audience}
 	}
-	claims, err = p.jwt.ParseToken(ctx, auth, &cfg)
+	claims, err := p.jwt.ParseToken(ctx, auth, &cfg)
 	if err != nil {
 		return nil, err
 	}
 
-	tb, err := dpop.GetCnfClaim(claims)
+	jkt, err := dpop.GetCnfClaim(claims)
 	if err != nil {
 		return nil, err
 	}
-	if tb != res.Thumbprint {
-		logger.ContextKV(ctx, xlog.DEBUG, "header", tb, "claims", res.Thumbprint)
-		return nil, errors.Errorf("dpop: thumbprint mismatch")
+	if jkt == "" {
+		// VerifyClaimsContext does not check the key against an empty value
+		return nil, errors.New("dpop: the access token is not bound to a key: cnf.jkt is missing")
+	}
+	proofCfg := dpop.VerifyConfig{
+		ExpectedThumbprint: jkt,
+		ReplayCache:        p.replayCache,
+	}
+	// a hash the client chose to send must match, required or not; xpki
+	// checks it before it records the proof
+	if p.config.DPoP.RequireATH || hasAccessTokenHash(phdr) {
+		proofCfg.AccessToken = auth
+	}
+	_, err = dpop.VerifyClaimsContext(ctx, proofCfg, phdr, method, uri)
+	if err != nil {
+		return nil, err
 	}
 
 	email := claims.String("email")

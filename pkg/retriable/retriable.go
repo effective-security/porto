@@ -53,6 +53,9 @@ const (
 )
 
 const (
+	// dpopAuthPrefix starts an Authorization header with a DPoP token.
+	dpopAuthPrefix = "DPoP "
+
 	// maxErrorBodySize bounds how much of an error response body
 	// DecodeResponse reads, and how much of a retried response body Do
 	// drains so that its connection can be reused.
@@ -1169,11 +1172,16 @@ func (c *Client) Do(r *http.Request) (*http.Response, error) {
 				req.Body = io.NopCloser(body)
 			}
 		}
-		if strings.EqualFold(slices.StringUpto(req.Header.Get(header.Authorization), 5), "DPoP ") {
+		auth := req.Header.Get(header.Authorization)
+		if strings.EqualFold(slices.StringUpto(auth, len(dpopAuthPrefix)), dpopAuthPrefix) {
 			if signer == nil {
 				return nil, errors.New("DPoP signer is not configured")
 			}
-			if _, err := dpop.ForRequest(signer, req.Request, nil); err != nil {
+			// bind the proof to the access token (RFC 9449 §4.2)
+			claims := map[string]any{
+				dpop.ClaimAccessTokenHash: dpop.AccessTokenHash(auth[len(dpopAuthPrefix):]),
+			}
+			if _, err := dpop.ForRequest(signer, req.Request, claims); err != nil {
 				return nil, errors.WithMessage(err, "failed to sign DPoP")
 			}
 		}

@@ -22,7 +22,8 @@
 // the Google API error mapping: Unauthenticated is 401 (Unauthorized) and
 // PermissionDenied is 403 (Forbidden). GRPCStatus attaches the Code as a
 // status detail, so request_too_large, sent as ResourceExhausted, converts
-// back to 413 rather than 429.
+// back to 413 rather than 429, and FailedPrecondition, a 409 conflict sent
+// with that gRPC code, back to 409 rather than 400.
 //
 // WriteHTTPResponse never modifies the error it writes, so Error values may
 // be built once and shared across requests.

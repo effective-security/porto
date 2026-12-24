@@ -533,9 +533,9 @@ func (ps Params) ByName(name string) string
 ByName returns the value of the first Param which key matches the given name. If no matching Param is found, an empty string is returned.
 
 <a name="Router"></a>
-## type [Router](<https://github.com/effective-security/porto/blob/main/restserver/router.go#L79-L99>)
+## type [Router](<https://github.com/effective-security/porto/blob/main/restserver/router.go#L84-L104>)
 
-Router is the route registry handed to Service.Register. Paths use httprouter syntax \(":name" and "\*catchall" segments\); registering the same method and path twice panics, as does registering after Handler has been served \(httprouter is not safe for concurrent mutation\). Before calling a handle, the Router records its registered path with telemetry.SetRoute, so request metrics are labelled by route template, not by URL path.
+Router is the route registry handed to Service.Register. Paths use httprouter syntax \(":name" and "\*catchall" segments\); registering the same method and path twice panics, as does registering after Handler has been served \(httprouter is not safe for concurrent mutation\). Before calling a handle, the Router records its registered path with telemetry.SetRoute, so request metrics are labelled by route template, not by URL path. The Router cannot tell a parameter that selects one of a fixed set of operations from one that carries data, so a handle registered on such a path, like the protoc\-gen\-go\-http handlers on "/pkg.Service/:action", calls telemetry.SetRoute itself with the operation it serves, or with telemetry.UnknownRoute for an undeclared one; the last call wins.
 
 ```go
 type Router interface {
@@ -562,7 +562,7 @@ type Router interface {
 ```
 
 <a name="NewRouter"></a>
-### func [NewRouter](<https://github.com/effective-security/porto/blob/main/restserver/router.go#L108>)
+### func [NewRouter](<https://github.com/effective-security/porto/blob/main/restserver/router.go#L113>)
 
 ```go
 func NewRouter(notfoundhandler http.HandlerFunc) Router
@@ -571,7 +571,7 @@ func NewRouter(notfoundhandler http.HandlerFunc) Router
 NewRouter returns a Router backed by httprouter with the given handler serving unmatched paths \(restserver uses a JSON 404 not\_found error\).
 
 <a name="NewRouterWithCORS"></a>
-### func [NewRouterWithCORS](<https://github.com/effective-security/porto/blob/main/restserver/router.go#L122>)
+### func [NewRouterWithCORS](<https://github.com/effective-security/porto/blob/main/restserver/router.go#L127>)
 
 ```go
 func NewRouterWithCORS(notfoundhandler http.HandlerFunc, opt *CORSOptions) Router

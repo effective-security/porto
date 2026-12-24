@@ -97,6 +97,38 @@ func (p *memProv) Set(_ context.Context, key string, v any, ttl time.Duration) e
 	return nil
 }
 
+// presentValue is what SetIfAbsent stores: the key alone matters.
+const presentValue = "1"
+
+// SetIfAbsent stores key when it is absent or expired
+func (p *memProv) SetIfAbsent(_ context.Context, key string, ttl time.Duration) (bool, error) {
+	ttl, err := absentTTL(ttl)
+	if err != nil {
+		return false, err
+	}
+	k := p.ns.key(key)
+	for {
+		now := NowFunc()
+		exp := now.Add(ttl)
+		val := &entry{
+			expires: &exp,
+			data:    []byte(presentValue),
+		}
+		current, loaded := p.cache.LoadOrStore(k, val)
+		if !loaded {
+			return true, nil
+		}
+		if current.(*entry).live(now) {
+			return false, nil
+		}
+		// replace the expired entry, unless another call did or
+		// CleanExpired removed it: then look again
+		if p.cache.CompareAndSwap(k, current, val) {
+			return true, nil
+		}
+	}
+}
+
 // Get data
 func (p *memProv) Get(_ context.Context, key string, v any) error {
 	k := p.ns.key(key)
@@ -130,7 +162,9 @@ func (p *memProv) CleanExpired(_ context.Context) {
 	now := NowFunc()
 	p.cache.Range(func(key any, value any) bool {
 		if !value.(*entry).live(now) {
-			p.cache.Delete(key)
+			// only the entry seen here: SetIfAbsent or Set may have
+			// replaced it
+			p.cache.CompareAndDelete(key, value)
 		}
 		return true
 	})

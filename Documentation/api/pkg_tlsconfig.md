@@ -11,6 +11,7 @@ Package tlsconfig builds tls.Config values from PEM files and keeps the certific
 Entry points:
 
 - NewServerTLSFromFiles / NewClientTLSFromFiles build a tls.Config with MinVersion TLS 1.3 \(DefaultMinVersion\) and ALPN "h2","http/1.1" from cert, key and optional CA bundle files. Keys may be RSA, ECDSA, Ed25519 or ML\-DSA \(FIPS 204, PKCS\#8 seed form\). An optional "\<cert basename\>.ocsp" file next to the certificate is loaded as an OCSP staple if it is valid and not expired.
+- ClientTLS holds the client TLS settings of a YAML configuration \(cert, key, trusted\_ca, min\_version\), and its Config builds the tls.Config.
 - SetMinVersion lowers a config to TLS 1.2 for older peers, and ParseTLSVersion reads "1.2"/"1.3" from configuration. Go signs with ML\-DSA only in TLS 1.3, so SetMinVersion rejects TLS 1.2 for a config holding an ML\-DSA certificate \(IsMLDSACertificate\).
 - KeypairReloader polls the cert/key files' modification times on a ticker and reloads them \(also forced once per hour\). Use GetKeypairFunc as tls.Config.GetCertificate on servers and GetClientCertificateFunc as tls.Config.GetClientCertificate on clients.
 - NewHTTPTransportWithReloader returns an http.RoundTripper whose client certificate is swapped in on reload.
@@ -58,6 +59,8 @@ An expired certificate is rejected during reload. If the current certificate lat
 - [func UpdateCipherSuites\(cfg \*tls.Config, ss \[\]string\) error](<#UpdateCipherSuites>)
 - [func X509KeyPair\(certPEMBlock, keyPEMBlock \[\]byte\) \(\*tls.Certificate, error\)](<#X509KeyPair>)
 - [func X509KeyPairWithOCSP\(certPEMBlock, keyPEMBlock, ocspStaple \[\]byte\) \(\*tls.Certificate, error\)](<#X509KeyPairWithOCSP>)
+- [type ClientTLS](<#ClientTLS>)
+  - [func \(c \*ClientTLS\) Config\(\) \(\*tls.Config, error\)](<#ClientTLS.Config>)
 - [type HTTPTransport](<#HTTPTransport>)
   - [func NewHTTPTransportWithReloader\(certFile, keyFile, rootsFile string, checkInterval time.Duration, HTTPUserTransport \*http.Transport\) \(\*HTTPTransport, error\)](<#NewHTTPTransportWithReloader>)
   - [func \(t \*HTTPTransport\) Close\(\) error](<#HTTPTransport.Close>)
@@ -174,6 +177,38 @@ func X509KeyPairWithOCSP(certPEMBlock, keyPEMBlock, ocspStaple []byte) (*tls.Cer
 ```
 
 X509KeyPairWithOCSP parses a PEM certificate chain and private key \(PKCS\#1, PKCS\#8 or SEC1; RSA, ECDSA, Ed25519 or ML\-DSA, the last only as a PKCS\#8 seed as x509.MarshalPKCS8PrivateKey writes it\), verifies the key matches the leaf, and sets Certificate.Leaf. Expired certificates are accepted. An ML\-DSA pair is served only on TLS 1.3 connections \(see SetMinVersion\). If ocspStaple is given and the chain has an issuer, the staple is validated against the leaf: a Revoked status is an error, an expired or unparsable staple is dropped with a warning, and a good staple is set as Certificate.OCSPStaple.
+
+<a name="ClientTLS"></a>
+## type [ClientTLS](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/client.go#L14-L28>)
+
+ClientTLS is the TLS setting of a client that connects to a server, such as Redis: the certificate it presents, the roots it trusts and the protocol version it accepts. The settings of a listener are gserver.TLSInfo. The zero value is a client without a certificate that trusts the system roots.
+
+```go
+type ClientTLS struct {
+    // CertFile and KeyFile locate the PEM client certificate and its key,
+    // for a server that asks for one.
+    CertFile string `json:"cert,omitempty" yaml:"cert,omitempty"`
+    KeyFile  string `json:"key,omitempty" yaml:"key,omitempty"`
+
+    // TrustedCAFile locates the PEM bundle of the roots that the server
+    // certificate is verified with; empty means the system roots.
+    TrustedCAFile string `json:"trusted_ca,omitempty" yaml:"trusted_ca,omitempty"`
+
+    // MinVersion is the minimum TLS version the client accepts: "1.2" or
+    // "1.3" (see ParseTLSVersion). Empty means TLS 1.3. An ML-DSA client
+    // certificate needs TLS 1.3.
+    MinVersion string `json:"min_version,omitempty" yaml:"min_version,omitempty"`
+}
+```
+
+<a name="ClientTLS.Config"></a>
+### func \(\*ClientTLS\) [Config](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/client.go#L33>)
+
+```go
+func (c *ClientTLS) Config() (*tls.Config, error)
+```
+
+Config reads the files and returns the tls.Config of the client. The files are read once: use NewClientTLSWithReloader for a certificate that is replaced while the client runs.
 
 <a name="HTTPTransport"></a>
 ## type [HTTPTransport](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L269-L273>)

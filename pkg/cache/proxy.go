@@ -49,6 +49,11 @@ func (p *proxyProv) Set(ctx context.Context, key string, v any, ttl time.Duratio
 	return p.prov.Set(ctx, p.keyName(key), v, ttl)
 }
 
+// SetIfAbsent stores key when it is absent or expired
+func (p *proxyProv) SetIfAbsent(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	return p.prov.SetIfAbsent(ctx, p.keyName(key), ttl)
+}
+
 // Get data
 func (p *proxyProv) Get(ctx context.Context, key string, v any) error {
 	return p.prov.Get(ctx, p.keyName(key), v)

@@ -5,7 +5,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -73,6 +76,14 @@ type Config struct {
 	// AllowAny will allow any request access to this path and its children
 	AllowAny []string `json:"allow_any" yaml:"allow_any"`
 
+	// AllowAnyExact will allow any request access to exactly this path, and
+	// not to its children, such as "/" for an index page. The path is
+	// compared as it is, so "/docs" does not cover "/docs/", nor does
+	// "/docs/a" cover a request for "/docs%2Fa". It takes
+	// precedence over the other lists for that path, and changes nothing for
+	// the paths under it.
+	AllowAnyExact []string `json:"allow_any_exact,omitempty" yaml:"allow_any_exact,omitempty"`
+
 	// AllowAnyRole will allow any authenticated request that include a non empty role
 	AllowAnyRole []string `json:"allow_any_role" yaml:"allow_any_role"`
 
@@ -104,7 +115,10 @@ type Provider struct {
 	requestRoleMapper func(*http.Request) identity.Identity
 	grpcRoleMapper    func(context.Context) identity.Identity
 	pathRoot          *pathNode
-	cfg               *Config
+	// exact holds the paths of AllowAnyExact, which are not in the tree: a
+	// node there would take the children away from the rule of its parent
+	exact map[string]struct{}
+	cfg   *Config
 }
 
 type allowTypes int8
@@ -156,6 +170,14 @@ func New(cfg *Config) (*Provider, error) {
 		logger.KV(xlog.NOTICE, "AllowAny", s)
 	}
 
+	for _, s := range cfg.AllowAnyExact {
+		if !strings.HasPrefix(s, "/") {
+			return nil, errors.Errorf("not valid Authz allow_any_exact path: %q", s)
+		}
+		az.AllowAnyExact(s)
+		logger.KV(xlog.NOTICE, "AllowAnyExact", s)
+	}
+
 	for _, s := range cfg.AllowAnyRole {
 		az.AllowAnyRole(s)
 		logger.KV(xlog.NOTICE, "AllowAnyRole", s)
@@ -179,6 +201,9 @@ func New(cfg *Config) (*Provider, error) {
 func (c *Provider) treeAsText() string {
 	o := bytes.NewBuffer(make([]byte, 0, 256))
 	_, _ = io.WriteString(o, "\n")
+	for _, path := range slices.Sorted(maps.Keys(c.exact)) {
+		fmt.Fprintf(o, "exact: %s [Any]\n", path)
+	}
 	roles := func(o io.Writer, n *pathNode) {
 		if n.allowAny() {
 			_, _ = io.WriteString(o, "[Any]")
@@ -275,6 +300,7 @@ func (c *Provider) Clone() *Provider {
 		requestRoleMapper: c.requestRoleMapper,
 		grpcRoleMapper:    c.grpcRoleMapper,
 		pathRoot:          c.pathRoot.clone(),
+		exact:             maps.Clone(c.exact),
 		cfg:               &Config{},
 	}
 
@@ -303,6 +329,23 @@ func (c *Provider) SetGRPCRoleMapper(m func(ctx context.Context) identity.Identi
 // not start with "/".
 func (c *Provider) AllowAny(path string) {
 	c.walkPath(path, true).allow = allowAny
+}
+
+// AllowAnyExact allows any request, including unauthenticated guests, access
+// to exactly this path. It takes precedence over the rules of the path and of
+// its parents, and changes nothing for the paths under it. An HTTP request
+// matches when it has the same path segments: an escaped slash is part of a
+// segment, so "/a%2Fb" is not "/a/b". Panics if path does not start with "/".
+func (c *Provider) AllowAnyExact(path string) {
+	if !strings.HasPrefix(path, "/") {
+		panic(fmt.Sprintf("Invalid path supplied to AllowAnyExact %v", path))
+	}
+	// the root of the tree denies what no rule allows
+	c.walkPath("/", true)
+	if c.exact == nil {
+		c.exact = make(map[string]struct{})
+	}
+	c.exact[path] = struct{}{}
 }
 
 // AllowAnyRole allows any request whose role is non-empty and not the guest
@@ -364,6 +407,14 @@ func (c *Provider) walkPath(path string, create bool) *pathNode {
 	return currentNode
 }
 
+// hasEscapedSlash returns true if a segment of the request path contains a
+// slash. The decoded path of such a request reads like one with more
+// segments, which a router that splits the escaped path, as http.ServeMux
+// does, sends to another handler.
+func hasEscapedSlash(u *url.URL) bool {
+	return strings.Count(u.EscapedPath(), "/") != strings.Count(u.Path, "/")
+}
+
 // isAllowed returns true if access to 'path' is allowed for the specified role.
 func (c *Provider) isAllowed(ctx context.Context, path, userAgent string, idn identity.Identity) bool {
 	role := idn.Role()
@@ -378,7 +429,8 @@ func (c *Provider) isAllowed(ctx context.Context, path, userAgent string, idn id
 	}
 
 	node := c.walkPath(path, false)
-	allowAny := node.allowAny()
+	_, allowAny := c.exact[path]
+	allowAny = allowAny || node.allowAny()
 	allowRole := false
 
 	if !allowAny {
@@ -431,6 +483,13 @@ func denied(ctx context.Context, role string) *httperror.Error {
 func (c *Provider) checkAccess(r *http.Request) error {
 	idn := c.requestRoleMapper(r)
 	ctx := r.Context()
+	if len(c.exact) > 0 && hasEscapedSlash(r.URL) {
+		// an exact rule names whole segments, so none applies; the prefix
+		// rules see the decoded path (P-107)
+		prefixOnly := *c
+		prefixOnly.exact = nil
+		c = &prefixOnly
+	}
 	if !c.isAllowed(ctx, r.URL.Path, r.UserAgent(), idn) {
 		return denied(ctx, idn.Role())
 	}

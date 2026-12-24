@@ -38,7 +38,7 @@ go get github.com/effective-security/porto@latest
 | `pkg/retriable`                             | HTTP client with retry policy, JSON marshalling, header propagation, Bearer/DPoP auth, replay nonces and token storage. See [pkg/retriable/README.md](pkg/retriable/README.md). |
 | `pkg/rpcclient`                             | gRPC client builder: TLS bundle, per-RPC Bearer/DPoP tokens, keepalive, message limits, optional blocking dial.                                                                 |
 | `pkg/redisclient`                           | Prefixed go-redis wrapper with JSON values, bounded collections, a distributed lock and a per-window rate limiter.                                                              |
-| `pkg/cache`                                 | `Provider` cache abstraction (TTL, keys, pub/sub) with in-memory, Redis and prefixing-proxy backends.                                                                           |
+| `pkg/cache`                                 | `Provider` cache abstraction (TTL, set-if-absent, keys, pub/sub) with in-memory, Redis and prefixing-proxy backends.                                                                           |
 | `pkg/revocation`                            | JWT revocation list over `cache.Provider`: `Validate` and `Revoke` for `jwt.Revocation`.                                                                                        |
 | `pkg/location`                              | Client location (city, region, country) from an IP: `Provider` interface, ipwho.is lookup and an LRU cache shared per IPv4 /24 or IPv6 /48 network.                             |
 | `pkg/tasks`                                 | In-process cron-like scheduler: run functions every N units, daily at hh:mm, or weekly, with overlap protection.                                                                |
@@ -101,6 +101,8 @@ authz:
     - /v1/items:admin,user
   allow_any:
     - /v1/status
+  allow_any_exact: # this path only, not the paths under it
+    - /
   allow_any_role:
     - /v1/me
   log_denied: true
@@ -215,6 +217,42 @@ authz:
   allow_any: ["/healthz"]
   allow: ["/v1:jwt_user,admin", "/pb.API/:admin"]
 ```
+
+#### DPoP
+
+`identity_map.jwt_dpop` accepts access tokens bound to a key:
+
+```yaml
+identity_map:
+  jwt_dpop:
+    enabled: true
+    issuer: https://issuer
+    audience: api
+    default_authenticated_role: dpop_user
+    require_ath: true # set it once every client sends the access token hash
+    external_url: https://api.example.com # the origin that clients use
+```
+
+A proof can be replayed while it is valid unless the server records the
+proofs it accepted. All instances of a server need the same store, so use the
+Redis cache provider when there is more than one:
+
+```go
+store, err := cache.NewRedisProvider(*cfg.Redis, "/myapp")
+if err != nil {
+	return err
+}
+replay, err := dpop.NewSharedReplayCache(store, dpop.SharedReplayCacheConfig{})
+if err != nil {
+	return err
+}
+srv, err := gserver.Start("api", cfg.Server, container, factories, gserver.WithDPoPReplayCache(replay))
+```
+
+A proof is refused when the store fails. An endpoint that verifies proofs
+itself, such as a login, passes the same cache in `dpop.VerifyConfig`.
+
+#### Client IPs
 
 Client IPs use the socket peer by default; `X-Forwarded-Proto` is ignored
 unless the peer is trusted. When a
@@ -340,6 +378,7 @@ if cfg.Provider == "redis" {
 _ = p.Set(ctx, "user:1", user, 10*time.Minute) // 0 => default TTL, cache.KeepTTL => no expiry
 err = p.Get(ctx, "user:1", &u)                  // cache.IsNotFoundError(err) on miss
 users := cache.NewProxyProvider("users", p)     // sub-namespace sharing the connection
+first, err := p.SetIfAbsent(ctx, "job:42", time.Hour) // true for one caller until the ttl ends
 ```
 
 ### Scheduler

@@ -12,6 +12,8 @@ New builds an IdentityProvider from an IdentityMap. The provider inspects the Au
 
 For gRPC, DPoP proofs sign POST with an absolute htu of https://\<incoming :authority\>\<full method path\>. Relative\-path proofs fail authentication. A proxy must preserve that authority and method path.
 
+The access token is verified before the proof, and must name the key of the proof \(cnf.jkt\). WithReplayCache refuses a proof that was used before. In jwt\_dpop, require\_ath demands the hash of the access token in the proof, and external\_url names the origin that clients reach the server by, instead of the scheme and host of the request.
+
 The provider is wired into gserver via Config.IdentityMap, but can be used directly with xhttp/identity:
 
 ```
@@ -39,7 +41,7 @@ identity_map:
   cookies: {auth: "auth_token", csrf: "csrf_token"}
   tls: {enabled: true, default_authenticated_role: tls_user, roles: {admin: ["spiffe://trust/ns/app"]}}
   jwt: {enabled: true, issuer: "...", audience: "...", roles: {admin: ["alice@example.com"]}}
-  jwt_dpop: {enabled: false}
+  jwt_dpop: {enabled: true, require_ath: true, external_url: "https://api.example.com"}
   aws: {enabled: true, allowed_accounts: ["123456789012"], roles: {deployer: ["123456789012:assumed-role/ci"]}}
 ```
 
@@ -55,8 +57,10 @@ identity_map:
 - [type IdentityMap](<#IdentityMap>)
   - [func \(i \*IdentityMap\) GetCookiesConfig\(\) CookiesConfig](<#IdentityMap.GetCookiesConfig>)
 - [type IdentityProvider](<#IdentityProvider>)
-  - [func New\(config \*IdentityMap, jwt jwt.Parser\) \(IdentityProvider, error\)](<#New>)
+  - [func New\(config \*IdentityMap, jwt jwt.Parser, opts ...Option\) \(IdentityProvider, error\)](<#New>)
 - [type JWTIdentityMap](<#JWTIdentityMap>)
+- [type Option](<#Option>)
+  - [func WithReplayCache\(cache dpop.ReplayCache\) Option](<#WithReplayCache>)
 
 
 ## Constants
@@ -92,7 +96,7 @@ const (
 ```
 
 <a name="ParseSTSTokenExpiration"></a>
-## func [ParseSTSTokenExpiration](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L1026>)
+## func [ParseSTSTokenExpiration](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L1133>)
 
 ```go
 func ParseSTSTokenExpiration(presignedURL string) (*time.Time, string, string, error)
@@ -101,7 +105,7 @@ func ParseSTSTokenExpiration(presignedURL string) (*time.Time, string, string, e
 ParseSTSTokenExpiration computes the expiry of an AWS SigV4 presigned URL from its X\-Amz\-Date and X\-Amz\-Expires query parameters. It also returns the raw parameter values for logging. An unparsable X\-Amz\-Expires falls back to credentials.CacheTTL.
 
 <a name="ValidateSTSPresignedURL"></a>
-## func [ValidateSTSPresignedURL](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L967>)
+## func [ValidateSTSPresignedURL](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L1074>)
 
 ```go
 func ValidateSTSPresignedURL(presignedURL string) error
@@ -131,7 +135,7 @@ type AWSIdentityMap struct {
 ```
 
 <a name="CallerIdentity"></a>
-## type [CallerIdentity](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L1058-L1073>)
+## type [CallerIdentity](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L1165-L1180>)
 
 CallerIdentity is the JSON response of the AWS STS GetCallerIdentity API, see https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html. It is cached per presigned URL until Expires.
 
@@ -232,7 +236,7 @@ func (i *IdentityMap) GetCookiesConfig() CookiesConfig
 GetCookiesConfig returns the cookie configuration; safe on a nil receiver.
 
 <a name="IdentityProvider"></a>
-## type [IdentityProvider](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L88-L104>)
+## type [IdentityProvider](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L89-L105>)
 
 IdentityProvider extracts the caller identity from HTTP requests and gRPC contexts. IdentityFromRequest and IdentityFromContext are the mappers to pass to identity.NewContextHandler and identity.NewAuthUnaryInterceptor.
 
@@ -257,16 +261,16 @@ type IdentityProvider interface {
 ```
 
 <a name="New"></a>
-### func [New](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L157>)
+### func [New](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L181>)
 
 ```go
-func New(config *IdentityMap, jwt jwt.Parser) (IdentityProvider, error)
+func New(config *IdentityMap, jwt jwt.Parser, opts ...Option) (IdentityProvider, error)
 ```
 
 New returns an IdentityProvider for the given map. jwt is required when JWT or DPoP is enabled and may be nil otherwise; cookies.csrf is required when JWT is enabled with cookies.auth. Missing claim names default to DefaultSubjectClaim, DefaultRoleClaim and DefaultTenantClaim. The provider is safe for concurrent use.
 
 <a name="JWTIdentityMap"></a>
-## type [JWTIdentityMap](<https://github.com/effective-security/porto/blob/main/gserver/roles/config.go#L82-L102>)
+## type [JWTIdentityMap](<https://github.com/effective-security/porto/blob/main/gserver/roles/config.go#L82-L115>)
 
 JWTIdentityMap maps JWT claims to roles; it is used for both bearer JWT and DPoP\-bound JWT authentication.
 
@@ -291,7 +295,44 @@ type JWTIdentityMap struct {
     TenantClaim string `json:"tenant_claim" yaml:"tenant_claim"`
     // Roles maps a role name to a list of RoleClaim values (by default emails)
     Roles map[string][]string `json:"roles" yaml:"roles"`
+
+    // RequireATH refuses a DPoP proof without the hash of the access token
+    // it is sent with (the ath claim, RFC 9449 §4.2). Porto's clients send
+    // it; set RequireATH once every client does. When it is not set, a hash
+    // that is present must still match. Only for IdentityMap.DPoP.
+    RequireATH bool `json:"require_ath,omitempty" yaml:"require_ath,omitempty"`
+    // ExternalURL is the origin, http(s)://host[:port], that clients reach
+    // this server by. DPoP proofs must name it, for REST, gRPC and gRPC-Web,
+    // whatever scheme and host the request has, which the client chooses.
+    // Set it for a server behind a proxy that changes them and for a
+    // plain-HTTP server. When it is empty, the request names the origin.
+    // Only for IdentityMap.DPoP.
+    ExternalURL string `json:"external_url,omitempty" yaml:"external_url,omitempty"`
 }
 ```
+
+<a name="Option"></a>
+## type [Option](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L159>)
+
+Option customizes the IdentityProvider returned by New.
+
+```go
+type Option func(*provider)
+```
+
+<a name="WithReplayCache"></a>
+### func [WithReplayCache](<https://github.com/effective-security/porto/blob/main/gserver/roles/roles.go#L170>)
+
+```go
+func WithReplayCache(cache dpop.ReplayCache) Option
+```
+
+WithReplayCache refuses a DPoP proof that was used before: each accepted proof is recorded in cache, after its access token was verified, and a proof that is recorded already, or that cache fails to record, is refused. Servers that accept the same tokens share one store:
+
+```
+replay, err := dpop.NewSharedReplayCache(cacheProvider, dpop.SharedReplayCacheConfig{})
+```
+
+where cacheProvider is a cache.Provider over Redis. Without this option a proof can be replayed while it is valid.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

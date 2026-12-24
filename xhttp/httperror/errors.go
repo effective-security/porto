@@ -86,6 +86,15 @@ func (e *Error) WithCause(err error) *Error {
 	return e
 }
 
+// withRPCStatus sets the gRPC code of an error that is wrapped, which its
+// Code alone may not give. OK means that the error has none.
+func (e *Error) withRPCStatus(code codes.Code) *Error {
+	if code != codes.OK {
+		e.RPCStatus = code
+	}
+	return e
+}
+
 // CorrelationID implements the Correlation interface,
 // and returns request ID
 func (e *Error) CorrelationID() string {
@@ -222,6 +231,18 @@ func Conflict(msgFormat string, vals ...any) *Error {
 	return New(http.StatusConflict, CodeConflict, msgFormat, vals...)
 }
 
+// FailedPrecondition returns the error of a request that the state of a
+// resource refuses, and that the caller can make pass by changing that
+// state: HTTP 409 with the conflict code, as Conflict, and the gRPC code
+// FailedPrecondition, where Conflict has AlreadyExists. A Go client that
+// converts it with NewFromPb, Wrap or Status gets the 409 back. An error
+// made with NewGrpc(codes.FailedPrecondition, ...) is HTTP 400.
+func FailedPrecondition(msgFormat string, vals ...any) *Error {
+	e := Conflict(msgFormat, vals...)
+	e.RPCStatus = codes.FailedPrecondition
+	return e
+}
+
 // Timeout returns Error instance with RequestTimeout code
 func Timeout(msgFormat string, vals ...any) *Error {
 	return New(http.StatusRequestTimeout, CodeTimeout, msgFormat, vals...)
@@ -229,7 +250,9 @@ func Timeout(msgFormat string, vals ...any) *Error {
 
 // Wrap converts any error into an *Error. An *Error or *ManyError found via
 // errors.As is preserved (returned as is when msgAndArgs is empty); a gRPC
-// status error is mapped through HTTPStatusFromRPC; otherwise the error text
+// status error found the same way is mapped through HTTPStatusFromRPC and
+// keeps its message, and err with the context added to it is the cause;
+// otherwise the error text
 // is classified with IsNotFound (404), IsInvalidRequestError (400),
 // IsTimeout (408) or Unexpected (500). msgAndArgs optionally override the
 // message: a single string, or a format string followed by arguments.
@@ -239,19 +262,24 @@ func Wrap(err error, msgAndArgs ...any) *Error {
 		if len(msgAndArgs) == 0 {
 			return e
 		}
-		return New(e.HTTPStatus, e.Code, "%s", errMsg(e.Message, msgAndArgs...)).WithCause(err)
+		return New(e.HTTPStatus, e.Code, "%s", errMsg(e.Message, msgAndArgs...)).
+			withRPCStatus(e.RPCStatus).
+			WithCause(err)
 	}
 	me := &ManyError{}
 	if goerrors.As(err, &me) {
 		return New(me.HTTPStatus, me.Code, "%s", errMsg(me.Message, msgAndArgs...)).WithCause(err)
 	}
 
-	if se, ok := err.(interface {
+	var se interface {
 		GRPCStatus() *status.Status
-	}); ok {
+	}
+	if goerrors.As(err, &se) {
 		st := se.GRPCStatus()
 		status, code := statusHTTP(st)
-		return New(status, code, "%s", errMsg(st.Message(), msgAndArgs...)).WithCause(err)
+		return New(status, code, "%s", errMsg(st.Message(), msgAndArgs...)).
+			withRPCStatus(st.Code()).
+			WithCause(err)
 	}
 
 	var errstr string

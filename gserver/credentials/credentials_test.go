@@ -12,6 +12,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/effective-security/porto/gserver/credentials"
+	"github.com/effective-security/xpki/v2/jwt/dpop"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	grpccredentials "google.golang.org/grpc/credentials"
@@ -507,6 +508,36 @@ func (s testSigner) Sign(_ context.Context, method string, u *url.URL, _ any) (s
 }
 
 func (testSigner) JWKThumbprint() string { return "thumbprint" }
+
+// claimsSigner records the extra claims of the proofs it is asked for.
+type claimsSigner struct {
+	testSigner
+	claims []any
+}
+
+func (s *claimsSigner) Sign(ctx context.Context, method string, u *url.URL, extra any) (string, error) {
+	s.claims = append(s.claims, extra)
+	return s.testSigner.Sign(ctx, method, u, extra)
+}
+
+// TestPerRPCDPoPAccessTokenHash checks that every proof carries the hash of
+// the token sent with it (RFC 9449 §4.2).
+func TestPerRPCDPoPAccessTokenHash(t *testing.T) {
+	t.Parallel()
+
+	signer := &claimsSigner{}
+	b := credentials.NewBundle(credentials.Config{})
+	b.WithDPoP(signer)
+	for _, token := range []string{"first", "second"} {
+		b.UpdateAuthToken(credentials.Token{TokenType: "DPoP", AccessToken: token})
+		_, err := b.PerRPCCredentials().GetRequestMetadata(rpcContext(), testRPCAudience)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []any{
+		map[string]any{"ath": dpop.AccessTokenHash("first")},
+		map[string]any{"ath": dpop.AccessTokenHash("second")},
+	}, signer.claims)
+}
 
 func TestPerRPCDPoP(t *testing.T) {
 	t.Parallel()
