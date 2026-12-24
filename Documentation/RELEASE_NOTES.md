@@ -46,6 +46,22 @@
   `COUNT 1000` per call, until the iteration ends. A failed page fails
   the reload and keeps the previous snapshot, as a failed `KEYS` did.
 
+## Breaking changes (authorization of escaped slashes)
+
+- **An HTTP path with an escaped slash (`%2F`) needs the permission of both
+  its readings** (P-107). `restserver/authz` applied `allow`, `allow_any` and
+  `allow_any_role` to the decoded path only, so with `allow_any: /docs` a
+  guest could send `/docs%2Findex`, which `http.ServeMux` serves as one
+  segment with another handler. The rule for the path as segments must now
+  allow the request too. Requests are only refused, never newly allowed.
+  - Not affected: an escaped slash below the path of a rule, such as
+    `/v1/files/a%2Fb` under `/v1/files`, unless a more specific rule covers
+    the decoded path, which applies as before.
+  - A client that escapes the separators of a path, such as
+    `/v1%2Ffiles/a`, now gets 401 or 403 unless the parent path allows it
+    too. This includes `restserver` and `gserver`, whose router uses the
+    decoded path and was not exposed.
+
 ## Breaking changes (cache, DPoP, conflict errors)
 
 - **`cache.Provider` has a new method**, `SetIfAbsent(ctx, key, ttl) (bool,

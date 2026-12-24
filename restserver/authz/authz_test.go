@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sort"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/effective-security/porto/xhttp/httperror"
 	"github.com/effective-security/porto/xhttp/identity"
 	"github.com/effective-security/xlog"
+	"github.com/julienschmidt/httprouter"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -127,7 +129,7 @@ func TestConfig_WalkTree(t *testing.T) {
 }
 
 func checkAllowed(t *testing.T, c *Provider, path string, idn identity.Identity, expectedAllowed bool) {
-	actual := c.isAllowed(ctx, path, "", idn)
+	actual := c.isAllowed(ctx, path, "", "", idn)
 	assert.Equal(t, expectedAllowed, actual, "isAllowed(%v, %v) returned unexpected results", path, idn.String())
 }
 
@@ -279,7 +281,7 @@ func Test_AccessLogs(t *testing.T) {
 
 	shouldLog := func(path, service, expLog string) {
 		buf.Reset()
-		c.isAllowed(ctx, path, "", identity.NewIdentity(service, "test", "", nil, "", "", identity.MethodNone))
+		c.isAllowed(ctx, path, "", "", identity.NewIdentity(service, "test", "", nil, "", "", identity.MethodNone))
 		result := buf.String()
 		assert.Equal(t, expLog, result, "Unexpected log output for isAllowed(%q, %q)", path, service)
 	}
@@ -294,17 +296,32 @@ func Test_AccessLogs(t *testing.T) {
 		shouldLog("/foo/eve", "svc_bob", "time=2021-04-01T00:00:00Z level=N pkg=authz func=isAllowed status=denied path=\"/foo/eve\" node=eve\n")
 	})
 
+	t.Run("escaped slash", func(t *testing.T) {
+		// one line, with the requested path and the rule that denied it
+		buf.Reset()
+		p := c.Clone()
+		p.SetRoleMapper(roleMapper("svc_bob"))
+		r := httptest.NewRequest(http.MethodGet, "/foo/alice/a%2Fb", nil).WithContext(ctx)
+		require.NoError(t, p.checkAccess(r))
+		assert.Equal(t, "time=2021-04-01T00:00:00Z level=N pkg=authz func=isAllowed status=allowed path=\"/foo/alice/a/b\" node=alice\n", buf.String())
+
+		buf.Reset()
+		r = httptest.NewRequest(http.MethodGet, "/foo/alice%2Fa", nil).WithContext(ctx)
+		require.Error(t, p.checkAccess(r))
+		assert.Equal(t, "time=2021-04-01T00:00:00Z level=N pkg=authz func=isAllowed status=denied path=\"/foo/alice/a\" node=foo\n", buf.String())
+	})
+
 	t.Run("nologs", func(t *testing.T) {
 		c.cfg.LogAllowedAny = false
 		c.cfg.LogAllowed = false
 		c.cfg.LogDenied = false
 		buf.Reset()
-		c.isAllowed(ctx, "/", "test", identity.NewIdentity("bobby", "test", "", nil, "", "", identity.MethodNone))
-		c.isAllowed(ctx, "/bob", "test", identity.NewIdentity("svc_bob", "test", "", nil, "", "", identity.MethodNone))
-		c.isAllowed(ctx, "/bar", "test", identity.NewIdentity("svc_bob", "test", "", nil, "", "", identity.MethodNone))
-		c.isAllowed(ctx, "/bar", "test", identity.NewIdentity("svc_eve", "test", "", nil, "", "", identity.MethodNone))
-		c.isAllowed(ctx, "/foo/eve", "test", identity.NewIdentity("svc_eve", "test", "", nil, "", "", identity.MethodNone))
-		c.isAllowed(ctx, "/foo/eve", "test", identity.NewIdentity("svc_bob", "test", "", nil, "", "", identity.MethodNone))
+		c.isAllowed(ctx, "/", "", "test", identity.NewIdentity("bobby", "test", "", nil, "", "", identity.MethodNone))
+		c.isAllowed(ctx, "/bob", "", "test", identity.NewIdentity("svc_bob", "test", "", nil, "", "", identity.MethodNone))
+		c.isAllowed(ctx, "/bar", "", "test", identity.NewIdentity("svc_bob", "test", "", nil, "", "", identity.MethodNone))
+		c.isAllowed(ctx, "/bar", "", "test", identity.NewIdentity("svc_eve", "test", "", nil, "", "", identity.MethodNone))
+		c.isAllowed(ctx, "/foo/eve", "", "test", identity.NewIdentity("svc_eve", "test", "", nil, "", "", identity.MethodNone))
+		c.isAllowed(ctx, "/foo/eve", "", "test", identity.NewIdentity("svc_bob", "test", "", nil, "", "", identity.MethodNone))
 		assert.Empty(t, buf.Bytes())
 	})
 }
@@ -330,8 +347,8 @@ func TestConfig_Clone(t *testing.T) {
 	c.Allow("/foo", "alice")
 	require.NotNil(t, clone.requestRoleMapper, "Config.Clone() didn't clone roleMapper")
 	assert.Equal(t, "bob", clone.requestRoleMapper(nil).Role(), "Config.Clone() has a roleMapper set, but it doesn't appear to be ours!")
-	assert.False(t, clone.isAllowed(ctx, "/foo", "test", identity.NewIdentity("alise", "test", "", nil, "", "", identity.MethodNone)), "Config.Clone() returns a clone that was mutated by mutating the original instance (should be a deep copy)")
-	assert.True(t, clone.isAllowed(ctx, "/foo", "test", identity.NewIdentity("bob", "test", "", nil, "", "", identity.MethodNone)), "Config.Clone() return a clone that's missing an Allow() from the source")
+	assert.False(t, clone.isAllowed(ctx, "/foo", "", "test", identity.NewIdentity("alise", "test", "", nil, "", "", identity.MethodNone)), "Config.Clone() returns a clone that was mutated by mutating the original instance (should be a deep copy)")
+	assert.True(t, clone.isAllowed(ctx, "/foo", "", "test", identity.NewIdentity("bob", "test", "", nil, "", "", identity.MethodNone)), "Config.Clone() return a clone that's missing an Allow() from the source")
 }
 
 func TestConfig_checkAccess_defaultMapper(t *testing.T) {
@@ -611,6 +628,116 @@ func TestConfig_AllowAnyExactEscapedPath(t *testing.T) {
 	}
 }
 
+// A request with an escaped slash has two readings: http.ServeMux takes
+// "/docs%2Findex" as one segment, httprouter as "/docs/index". The rules of
+// both must allow it, whatever the delegate is (formerly P-107).
+func TestConfig_PrefixRulesEscapedSlash(t *testing.T) {
+	t.Parallel()
+
+	const (
+		muxDocs   = "/docs/"
+		muxMe     = "/me/"
+		muxRest   = "/{rest...}"
+		admin     = "/admin/*rest"
+		public    = "/public/*rest"
+		roleAdmin = "admin"
+		roleAlice = "alice"
+	)
+	serve := func(pattern string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(pattern))
+		}
+	}
+	mux := http.NewServeMux()
+	for _, pattern := range []string{muxDocs, muxMe, muxRest} {
+		mux.HandleFunc(pattern, serve(pattern))
+	}
+	router := httprouter.New()
+	for _, pattern := range []string{admin, public} {
+		router.HandlerFunc(http.MethodGet, pattern, serve(pattern))
+	}
+
+	// the paths under the root are more open than the root
+	openChildren := &Config{
+		Allow:        []string{"/:admin"},
+		AllowAny:     []string{"/docs"},
+		AllowAnyRole: []string{"/me"},
+	}
+	// a path under the root is less open than the root
+	openRoot := &Config{
+		Allow:    []string{"/admin:admin"},
+		AllowAny: []string{"/"},
+	}
+
+	for _, tc := range []struct {
+		cfg      *Config
+		delegate http.Handler
+		role     string
+		target   string
+		// handler is the pattern that serves the request, empty when denied
+		handler string
+	}{
+		{openChildren, mux, identity.GuestRoleName, "/docs/index", muxDocs},
+		{openChildren, mux, identity.GuestRoleName, "/docs/a%2Fb", muxDocs},
+		{openChildren, mux, identity.GuestRoleName, "/docs/a%2fb/c", muxDocs},
+		{openChildren, mux, identity.GuestRoleName, "/%64ocs/a%2Fb", muxDocs},
+		{openChildren, mux, identity.GuestRoleName, "/docs%2Findex", ""},
+		{openChildren, mux, identity.GuestRoleName, "/docs%2findex", ""},
+		{openChildren, mux, identity.GuestRoleName, "/%64ocs%2Findex", ""},
+		{openChildren, mux, identity.GuestRoleName, "/docs%2Fa/b", ""},
+		{openChildren, mux, roleAlice, "/me/a%2Fb", muxMe},
+		{openChildren, mux, roleAlice, "/me%2Fa", ""},
+		{openChildren, mux, roleAdmin, "/docs%2Findex", muxRest},
+		{openChildren, mux, roleAdmin, "/me%2Fa", muxRest},
+
+		{openRoot, router, identity.GuestRoleName, "/public/a%2Fb", public},
+		{openRoot, router, identity.GuestRoleName, "/public%2Fa", public},
+		{openRoot, router, identity.GuestRoleName, "/admin/a%2Fb", ""},
+		{openRoot, router, identity.GuestRoleName, "/admin%2Fusers", ""},
+		{openRoot, router, roleAlice, "/admin%2Fusers", ""},
+		{openRoot, router, roleAdmin, "/admin%2Fusers", admin},
+	} {
+		c, err := New(tc.cfg)
+		require.NoError(t, err)
+		c.SetRoleMapper(roleMapper(tc.role))
+		h, err := c.NewHandler(tc.delegate)
+		require.NoError(t, err)
+
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.target, nil))
+		switch {
+		case tc.handler != "":
+			assert.Equal(t, http.StatusOK, w.Code, "%s %s", tc.role, tc.target)
+			assert.Equal(t, tc.handler, w.Body.String(), "%s %s", tc.role, tc.target)
+		case tc.role == identity.GuestRoleName:
+			assert.Equal(t, http.StatusUnauthorized, w.Code, "%s %s", tc.role, tc.target)
+		default:
+			assert.Equal(t, http.StatusForbidden, w.Code, "%s %s", tc.role, tc.target)
+		}
+	}
+}
+
+func Test_escapedSlashParent(t *testing.T) {
+	t.Parallel()
+	for target, exp := range map[string]string{
+		"/":                 "",
+		"/docs/index":       "",
+		"/docs/%69ndex":     "",
+		"/docs?a=%2F":       "",
+		"/docs%252Findex":   "", // an escaped percent sign
+		"/docs%2Findex":     "/",
+		"/%2Fdocs":          "/",
+		"/docs/a%2fb/c":     "/docs/",
+		"/%64ocs/a%2Fb%2Fc": "/docs/",
+		"/docs//a%2Fb":      "/docs//",
+	} {
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		assert.Equal(t, exp, escapedSlashParent(r.URL), target)
+	}
+	// a server does not accept such a path
+	assert.Equal(t, "/", escapedSlashParent(&url.URL{Path: "/docs", RawPath: "%2Fdocs"}))
+}
+
 func TestConfig_AllowAnyExactYAML(t *testing.T) {
 	t.Parallel()
 	var cfg Config
@@ -625,9 +752,9 @@ func TestConfig_AllowAnyExactYAML(t *testing.T) {
 	clone := c.Clone()
 	c.AllowAnyExact("/later")
 	guest := identity.NewIdentity(identity.GuestRoleName, "", "", nil, "", "", identity.MethodNone)
-	assert.True(t, c.isAllowed(ctx, "/later", "test", guest))
-	assert.False(t, clone.isAllowed(ctx, "/later", "test", guest))
-	assert.True(t, clone.isAllowed(ctx, "/", "test", guest))
+	assert.True(t, c.isAllowed(ctx, "/later", "", "test", guest))
+	assert.False(t, clone.isAllowed(ctx, "/later", "", "test", guest))
+	assert.True(t, clone.isAllowed(ctx, "/", "", "test", guest))
 
 	assert.PanicsWithValue(t, "Invalid path supplied to AllowAnyExact bob", func() { c.AllowAnyExact("bob") })
 	for _, path := range []string{"", "bob"} {
