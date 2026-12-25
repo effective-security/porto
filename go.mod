@@ -5,11 +5,11 @@ go 1.27.5
 require (
 	github.com/cockroachdb/errors v1.14.0
 	github.com/didip/tollbooth/v7 v7.0.2
-	github.com/effective-security/metrics v0.10.165
-	github.com/effective-security/x v1.1.117
-	github.com/effective-security/xdb v1.0.176
+	github.com/effective-security/metrics v0.10.166
+	github.com/effective-security/x v1.1.118
+	github.com/effective-security/xdb v1.0.177
 	github.com/effective-security/xlog v1.0.72
-	github.com/effective-security/xpki/v2 v2.1.350
+	github.com/effective-security/xpki/v2 v2.1.351
 	github.com/gigawattio/awsarn v0.0.0-20180317190237-a28d04d20421
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0
