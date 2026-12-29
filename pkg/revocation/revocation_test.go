@@ -2,7 +2,12 @@ package revocation
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
+	"net"
+	"net/http"
 	"strconv"
 	"sync"
 	"testing"
@@ -10,9 +15,11 @@ import (
 	"time"
 
 	"github.com/effective-security/porto/pkg/cache"
+	"github.com/effective-security/porto/xhttp/httperror"
 	"github.com/effective-security/xpki/v2/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 )
 
 func TestRevocation(t *testing.T) {
@@ -47,6 +54,67 @@ func TestRevocation(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, p.Revoke(ctx, "token", cl))
 	assert.EqualError(t, p.Validate(ctx, "token", cl), "token revoked")
+}
+
+var errRedisDown = errors.New("redis down")
+
+// requireUnavailable checks the error of a revocation list that cannot be
+// read: a 503 that has the cause for the log and not in its message, and
+// that is not taken for a revoked token.
+func requireUnavailable(t *testing.T, err, cause error) {
+	t.Helper()
+	var he *httperror.Error
+	require.ErrorAs(t, err, &he)
+	assert.Equal(t, http.StatusServiceUnavailable, he.HTTPStatus)
+	assert.Equal(t, codes.Unavailable, he.RPCStatus)
+	assert.Equal(t, "unavailable: unable to check token revocation", he.Error())
+	assert.ErrorIs(t, err, cause)
+	assert.NotErrorIs(t, err, ErrRevoked)
+}
+
+// TestValidateErrorTypes checks that a caller can tell a revoked token from
+// a revocation list that cannot be read, also behind the token parser.
+func TestValidateErrorTypes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := &gatingCache{Provider: cache.NewMemoryProvider("test")}
+	p := New(store)
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	parser, err := jwt.NewProviderFromCryptoSigner(key)
+	require.NoError(t, err)
+	parser.SetRevocation(p)
+	claims := claimsFor("typed")
+	token, err := parser.Sign(ctx, claims)
+	require.NoError(t, err)
+
+	require.NoError(t, p.Revoke(ctx, token, claims))
+	_, err = parser.ParseToken(ctx, token, nil)
+	require.ErrorIs(t, err, ErrRevoked)
+	var he *httperror.Error
+	assert.False(t, errors.As(err, &he), "a revoked token is not an answer of its own")
+
+	ageSnapshot(p)
+	gate := &keyGate{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		err:     errRedisDown,
+	}
+	close(gate.release)
+	store.setGate(gate)
+	_, err = parser.ParseToken(ctx, token, nil)
+	requireUnavailable(t, err, errRedisDown)
+
+	// an error that wraps another one, as those of a network do, is in the
+	// chain itself, not only what it wraps
+	netErr := &net.OpError{Op: "dial", Err: errRedisDown}
+	gate.err = netErr
+	_, err = parser.ParseToken(ctx, token, nil)
+	requireUnavailable(t, err, errRedisDown)
+	var got *net.OpError
+	require.ErrorAs(t, err, &got)
+	assert.Same(t, netErr, got)
 }
 
 func TestRevokeReplacesSnapshot(t *testing.T) {
@@ -155,8 +223,8 @@ func TestReloadPageErrorKeepsSnapshot(t *testing.T) {
 
 	// a failed later page fails the reload: nothing of the first page is
 	// published and the stale snapshot stays as it was
-	store.setPageErr(errors.New("redis down"))
-	assert.EqualError(t, p.Validate(ctx, "token", claimsFor("0")), "redis down")
+	store.setPageErr(errRedisDown)
+	requireUnavailable(t, p.Validate(ctx, "token", claimsFor("0")), errRedisDown)
 	prov.mu.RLock()
 	assert.Equal(t, loadedAt, prov.loadedAt)
 	assert.Equal(t, published, prov.revoked)
@@ -264,7 +332,7 @@ func TestReloadErrorIsSharedAndRetried(t *testing.T) {
 		gate := &keyGate{
 			started: make(chan struct{}),
 			release: make(chan struct{}),
-			err:     errors.New("redis down"),
+			err:     errRedisDown,
 		}
 		store.setGate(gate)
 		before := store.callCount()
@@ -285,7 +353,7 @@ func TestReloadErrorIsSharedAndRetried(t *testing.T) {
 		close(gate.release)
 		wg.Wait()
 		for _, err := range errs {
-			assert.EqualError(t, err, "redis down")
+			requireUnavailable(t, err, errRedisDown)
 		}
 		assert.Equal(t, before+1, store.callCount())
 

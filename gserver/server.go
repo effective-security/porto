@@ -137,7 +137,8 @@ type Server struct {
 // Start creates the services from serviceFactories, opens the listeners from
 // cfg.ListenURLs and begins serving in background goroutines, returning the
 // running server. The container must provide discovery.Discovery and, when
-// cfg.IdentityMap enables JWT or DPoP, a jwt.Parser. On error the created
+// cfg.IdentityMap enables JWT or DPoP, a jwt.Parser; the parser is not asked
+// for otherwise, and an error of its constructor fails Start. On error the created
 // services are closed, the opened listeners are closed, the TLS reloader is
 // stopped and the error is returned; on success the caller must eventually
 // call Close. Serve errors are reported on Err.
@@ -182,17 +183,19 @@ func (e *Server) resolveDependencies(container *dig.Container) error {
 	}
 
 	identityMap := e.cfg.IdentityMap
+	if identityMap == nil {
+		identityMap = &roles.IdentityMap{}
+	}
 	var jwtparser jwt.Parser
-	if identityMap != nil {
-		err = container.Invoke(func(jwtParser jwt.Parser) error {
-			jwtparser = jwtParser
-			return nil
+	// The container builds the parser, with all it depends on, when it is
+	// asked for: do not ask for a listener that checks no tokens.
+	if identityMap.JWT.Enabled || identityMap.DPoP.Enabled {
+		err = container.Invoke(func(p jwt.Parser) {
+			jwtparser = p
 		})
 		if err != nil {
-			logger.KV(xlog.ERROR, "reason", "jwt.Parser not provided", "err", err)
+			return errors.WithMessage(err, "identity_map: unable to get the token parser")
 		}
-	} else {
-		identityMap = &roles.IdentityMap{}
 	}
 	e.identity, err = roles.New(identityMap, jwtparser, roles.WithReplayCache(e.opts.dpopReplayCache))
 	if err != nil {

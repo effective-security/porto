@@ -1,5 +1,10 @@
 // Package revocation provides a revocation service for JWT tokens.
 // It implements jwt.Revocation interface and uses a cache.Provider to store the revoked tokens.
+//
+// A token that was revoked fails with ErrRevoked. When the cache does not
+// answer, no token is accepted, and the error is an *httperror.Error with
+// HTTP 503 instead: the token may be good, and the client should try again.
+//
 // Example:
 //
 //	func provideJwt(ctx context.Context, cfg *config.Configuration, dp dataprotection.Provider, cache cache.Provider) (jwt.Parser, jwt.Signer, error) {

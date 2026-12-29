@@ -21,6 +21,7 @@ import (
 	"github.com/cockroachdb/errors"
 	tcredentials "github.com/effective-security/porto/gserver/credentials"
 	"github.com/effective-security/porto/xhttp/header"
+	"github.com/effective-security/porto/xhttp/httperror"
 	"github.com/effective-security/porto/xhttp/identity"
 	xslices "github.com/effective-security/x/slices"
 	"github.com/effective-security/x/values"
@@ -29,6 +30,7 @@ import (
 	"github.com/effective-security/xpki/v2/jwt/dpop"
 	"github.com/gigawattio/awsarn"
 	lru "github.com/hashicorp/golang-lru/v2"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
@@ -92,14 +94,17 @@ type IdentityProvider interface {
 	ApplicableForRequest(*http.Request) bool
 	// IdentityFromRequest returns the identity of the HTTP caller, or the
 	// guest identity when no enabled method matches. An error is returned
-	// only for failed authentication in Strict mode.
+	// for failed authentication in Strict mode and, in any mode, for a token
+	// (also of a cookie) that could not be checked: the parser or the replay
+	// cache failed, and the error wraps an *httperror.Error of HTTP 503.
 	IdentityFromRequest(*http.Request) (identity.Identity, error)
 
 	// ApplicableForContext returns true if the gRPC incoming metadata or peer
 	// carries credentials for an enabled method.
 	ApplicableForContext(ctx context.Context) bool
 	// IdentityFromContext returns the identity of the gRPC caller for the
-	// given full method path, or the guest identity. DPoP proofs must name
+	// given full method path, or the guest identity, with the errors of
+	// IdentityFromRequest. DPoP proofs must name
 	// POST https://<incoming :authority><full method path>.
 	IdentityFromContext(ctx context.Context, uri string) (identity.Identity, error)
 }
@@ -160,7 +165,9 @@ type Option func(*provider)
 
 // WithReplayCache refuses a DPoP proof that was used before: each accepted
 // proof is recorded in cache, after its access token was verified, and a
-// proof that is recorded already, or that cache fails to record, is refused.
+// proof that is recorded already is refused. So is one that cache fails to
+// record, with an *httperror.Error of HTTP 503 in any mode, since the proof
+// may be good: the caller has to try again, with a new proof.
 // Servers that accept the same tokens share one store:
 //
 //	replay, err := dpop.NewSharedReplayCache(cacheProvider, dpop.SharedReplayCacheConfig{})
@@ -171,6 +178,27 @@ func WithReplayCache(cache dpop.ReplayCache) Option {
 	return func(p *provider) {
 		p.replayCache = cache
 	}
+}
+
+// msgProofUnavailable is the client-facing message when the replay cache
+// fails; the cause is only logged.
+const msgProofUnavailable = "unable to check DPoP proof"
+
+// checkedReplayCache tells a proof that was replayed (dpop.ErrReplay) from
+// one that the cache failed to record, for which Add returns an
+// *httperror.Error of HTTP 503 (see asUnavailable).
+type checkedReplayCache struct {
+	dpop.ReplayCache
+}
+
+// Add records key until expiresAt; see dpop.ReplayCache.
+func (c checkedReplayCache) Add(ctx context.Context, key string, expiresAt time.Time) error {
+	err := c.ReplayCache.Add(ctx, key, expiresAt)
+	if err == nil || errors.Is(err, dpop.ErrReplay) {
+		return err
+	}
+	// WithStack: the Unwrap of httperror can skip the outermost error of a cause
+	return httperror.NewGrpcFromCtx(ctx, codes.Unavailable, msgProofUnavailable).WithCause(errors.WithStack(err))
 }
 
 // New returns an IdentityProvider for the given map. jwt is required when
@@ -213,6 +241,9 @@ func New(config *IdentityMap, jwt jwt.Parser, opts ...Option) (IdentityProvider,
 	}
 	for _, opt := range opts {
 		opt(prov)
+	}
+	if prov.replayCache != nil {
+		prov.replayCache = checkedReplayCache{ReplayCache: prov.replayCache}
 	}
 
 	if config.AWS.Enabled {
@@ -398,6 +429,8 @@ func (p *provider) IdentityFromRequest(r *http.Request) (identity.Identity, erro
 		id, err = p.dpopIdentity(ctx, phdr, r.Method, p.requestDPoPURI(r), token, dpopTokenType)
 		if err == nil {
 			return id, nil
+		} else if uerr := asUnavailable(err); uerr != nil {
+			return nil, uerr
 		} else if p.config.Strict {
 			return nil, err
 		}
@@ -410,10 +443,13 @@ func (p *provider) IdentityFromRequest(r *http.Request) (identity.Identity, erro
 			return id, nil
 		}
 
+		if uerr := asUnavailable(err); uerr != nil {
+			return nil, uerr
+		}
 		if p.config.Strict && !isCookieAuth {
 			return nil, err
 		}
-		// For Cookie-based auth, we don't return an error.
+		// For Cookie-based auth, we don't return an error for a bad token.
 		logger.ContextKV(ctx, xlog.DEBUG, "reason", "jwtIdentity", "is_cookie", isCookieAuth, "err", err.Error())
 	}
 
@@ -430,6 +466,28 @@ func (p *provider) IdentityFromRequest(r *http.Request) (identity.Identity, erro
 	// if none of mappers are applicable or configured,
 	// then use default guest mapper
 	return identity.GuestIdentityMapper(r)
+}
+
+// asUnavailable returns the error to answer when err says that a token could
+// not be checked, and not that it is a bad one, or nil: an *httperror.Error
+// with HTTP 503, as pkg/revocation and checkedReplayCache return when their
+// store does not answer. Such a caller must not become a guest, or be taken
+// for the client certificate of the connection, in any mode: it would be told
+// to sign in, with a good token. The result is err, unless the code of the
+// error maps to another gRPC status, or to none, which xhttp/identity answers
+// as Unauthenticated: then it is a copy with Unavailable, since a parser may
+// share its error.
+func asUnavailable(err error) error {
+	var he *httperror.Error
+	if !errors.As(err, &he) || he == nil || he.HTTPStatus != http.StatusServiceUnavailable {
+		return nil
+	}
+	if he.RPCStatus == codes.Unavailable {
+		return err
+	}
+	mapped := *he
+	mapped.RPCStatus = codes.Unavailable
+	return &mapped
 }
 
 func getPeerCertAndCount(r *http.Request) int {
@@ -505,6 +563,8 @@ func (p *provider) IdentityFromContext(ctx context.Context, uri string) (identit
 			}
 			if err == nil {
 				return id, nil
+			} else if uerr := asUnavailable(err); uerr != nil {
+				return nil, uerr
 			} else if p.config.Strict {
 				return nil, err
 			}
@@ -515,6 +575,8 @@ func (p *provider) IdentityFromContext(ctx context.Context, uri string) (identit
 			id, err := p.jwtIdentity(ctx, token, typ, identity.MethodJWT)
 			if err == nil {
 				return id, nil
+			} else if uerr := asUnavailable(err); uerr != nil {
+				return nil, uerr
 			} else if p.config.Strict {
 				return nil, err
 			}
@@ -532,8 +594,11 @@ func (p *provider) IdentityFromContext(ctx context.Context, uri string) (identit
 				if err == nil {
 					return id, nil
 				}
+				if uerr := asUnavailable(err); uerr != nil {
+					return nil, uerr
+				}
 
-				// For Cookie-based auth, we don't return an error.
+				// For Cookie-based auth, we don't return an error for a bad token.
 				logger.ContextKV(ctx, xlog.DEBUG,
 					"reason", "cookie_based_auth",
 					"type", typ,

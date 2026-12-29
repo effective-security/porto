@@ -91,7 +91,9 @@ type Provider interface {
 	// calls for the same key, from every process that shares the store,
 	// exactly one returns true. ttl must be positive, there is no default,
 	// and is rounded up to a millisecond. When the store fails it returns
-	// an error and the caller must not assume that the key was absent.
+	// an error and the caller must not assume that the key was absent. The
+	// key may be stored then: when the reply of Redis was lost, since the
+	// command is not sent again.
 	//
 	// It makes a Provider a dpop.ReplayStore: pass it to
 	// dpop.NewSharedReplayCache to refuse replayed DPoP proofs. A Redis for
@@ -102,6 +104,19 @@ type Provider interface {
 	// Get decodes the value stored under key into v, which must be a
 	// non-nil pointer. It returns ErrNotFound for a missing or expired key.
 	Get(ctx context.Context, key string, v any) error
+	// GetAndDelete decodes the value stored under key into v, as Get does,
+	// and removes the entry, in one operation: of concurrent calls for an
+	// entry, from every process that shares the store, only one gets it and
+	// the others return ErrNotFound. Use it for what must be used once, such
+	// as a one-time code, and give the key away only after the Set that stored
+	// it has returned: a Set may be repeated until then.
+	//
+	// When v is not a non-nil pointer the entry is kept. On any other error
+	// than that and ErrNotFound the entry may be gone: when its value cannot
+	// be decoded into v, or when the reply of Redis was lost, since the
+	// command is not sent again. The errors do not name the key, which can be
+	// a secret. Redis must be 6.2 or later (GETDEL).
+	GetAndDelete(ctx context.Context, key string, v any) error
 	// Delete removes the keys; missing keys are not an error.
 	Delete(ctx context.Context, keys ...string) error
 	// CleanExpired removes expired entries from the memory provider;
@@ -164,6 +179,16 @@ type Provider interface {
 	// Subscription reports the error from ReceiveMessage and its Close is
 	// a no-op.
 	Subscribe(ctx context.Context, channel string) Subscription
+}
+
+// checkTarget returns an error when a value cannot be decoded into v, which
+// must be a non-nil pointer.
+func checkTarget(v any) error {
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
+		return &json.InvalidUnmarshalError{Type: reflect.TypeOf(v)}
+	}
+	return nil
 }
 
 // absentTTL returns ttl for SetIfAbsent rounded up to the millisecond, the

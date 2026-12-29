@@ -379,13 +379,13 @@ type GServer interface {
 ```
 
 <a name="Start"></a>
-### func [Start](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L144-L150>)
+### func [Start](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L145-L151>)
 
 ```go
 func Start(name string, cfg *Config, container *dig.Container, serviceFactories map[string]ServiceFactory, opts ...Option) (GServer, error)
 ```
 
-Start creates the services from serviceFactories, opens the listeners from cfg.ListenURLs and begins serving in background goroutines, returning the running server. The container must provide discovery.Discovery and, when cfg.IdentityMap enables JWT or DPoP, a jwt.Parser. On error the created services are closed, the opened listeners are closed, the TLS reloader is stopped and the error is returned; on success the caller must eventually call Close. Serve errors are reported on Err.
+Start creates the services from serviceFactories, opens the listeners from cfg.ListenURLs and begins serving in background goroutines, returning the running server. The container must provide discovery.Discovery and, when cfg.IdentityMap enables JWT or DPoP, a jwt.Parser; the parser is not asked for otherwise, and an error of its constructor fails Start. On error the created services are closed, the opened listeners are closed, the TLS reloader is stopped and the error is returned; on success the caller must eventually call Close. Serve errors are reported on Err.
 
 <a name="KeepAliveCfg"></a>
 ## type [KeepAliveCfg](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L165-L174>)
@@ -444,7 +444,7 @@ func MaxSendMsgSize(size int) Option
 MaxSendMsgSize sets the maximum gRPC message size the server can send, overriding Config.MaxSendMsgSize.
 
 <a name="WithDPoPReplayCache"></a>
-### func [WithDPoPReplayCache](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L68>)
+### func [WithDPoPReplayCache](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L69>)
 
 ```go
 func WithDPoPReplayCache(cache dpop.ReplayCache) Option
@@ -456,7 +456,7 @@ WithDPoPReplayCache refuses a DPoP proof that was used before, over REST, gRPC a
 replay, err := dpop.NewSharedReplayCache(cacheProvider, dpop.SharedReplayCacheConfig{})
 ```
 
-A proof is refused when the store fails. Without this option, or with a nil cache, a proof can be replayed while it is valid \(about 10 minutes\).
+When the store fails the proof is refused with HTTP 503 \(Unavailable\). Without this option, or with a nil cache, a proof can be replayed while it is valid \(about 10 minutes\).
 
 <a name="WithMiddleware"></a>
 ### func [WithMiddleware](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L21>)
@@ -674,7 +674,7 @@ stopped server
 </details>
 
 <a name="Server.AddService"></a>
-### func \(\*Server\) [AddService](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L423>)
+### func \(\*Server\) [AddService](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L426>)
 
 ```go
 func (e *Server) AddService(svc Service)
@@ -683,7 +683,7 @@ func (e *Server) AddService(svc Service)
 AddService registers svc by its Name, replacing any service with the same name. It must be called from a ServiceFactory, before Start begins serving; the services map is not synchronized.
 
 <a name="Server.Close"></a>
-### func \(\*Server\) [Close](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L325>)
+### func \(\*Server\) [Close](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L328>)
 
 ```go
 func (e *Server) Close()
@@ -692,7 +692,7 @@ func (e *Server) Close()
 Close gracefully shuts down all servers/listeners. It waits up to Config.Timeout.Shutdown \(default 10s\) for in\-flight requests to finish, then stops the remaining ones. It then closes the services and listeners and stops the TLS certificate reloader. The teardown runs once, so services are closed once; a later or concurrent call returns after the teardown has finished.
 
 <a name="Server.Configuration"></a>
-### func \(\*Server\) [Configuration](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L416>)
+### func \(\*Server\) [Configuration](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L419>)
 
 ```go
 func (e *Server) Configuration() *Config
@@ -701,7 +701,7 @@ func (e *Server) Configuration() *Config
 Configuration returns a pointer to the server's copy of the Config; mutating it after Start has no effect on already configured listeners.
 
 <a name="Server.Discovery"></a>
-### func \(\*Server\) [Discovery](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L469>)
+### func \(\*Server\) [Discovery](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L472>)
 
 ```go
 func (e *Server) Discovery() discovery.Discovery
@@ -710,7 +710,7 @@ func (e *Server) Discovery() discovery.Discovery
 Discovery returns the discovery.Discovery injected from the container; all services are registered with it under the server name after Start.
 
 <a name="Server.Err"></a>
-### func \(\*Server\) [Err](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L407>)
+### func \(\*Server\) [Err](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L410>)
 
 ```go
 func (e *Server) Err() <-chan error
@@ -719,7 +719,7 @@ func (e *Server) Err() <-chan error
 Err returns the channel on which listener/serve errors are reported. The channel is buffered and is never closed; errors are dropped once Close begins.
 
 <a name="Server.Hostname"></a>
-### func \(\*Server\) [Hostname](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L457>)
+### func \(\*Server\) [Hostname](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L460>)
 
 ```go
 func (e *Server) Hostname() string
@@ -728,7 +728,7 @@ func (e *Server) Hostname() string
 Hostname is the hostname
 
 <a name="Server.IsReady"></a>
-### func \(\*Server\) [IsReady](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L435>)
+### func \(\*Server\) [IsReady](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L438>)
 
 ```go
 func (e *Server) IsReady() bool
@@ -737,7 +737,7 @@ func (e *Server) IsReady() bool
 IsReady returns true when every registered service reports IsReady.
 
 <a name="Server.ListenURLs"></a>
-### func \(\*Server\) [ListenURLs](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L452>)
+### func \(\*Server\) [ListenURLs](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L455>)
 
 ```go
 func (e *Server) ListenURLs() []string
@@ -746,7 +746,7 @@ func (e *Server) ListenURLs() []string
 ListenURLs returns the configured Config.ListenURLs \(not the resolved listener addresses\).
 
 <a name="Server.LocalIP"></a>
-### func \(\*Server\) [LocalIP](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L463>)
+### func \(\*Server\) [LocalIP](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L466>)
 
 ```go
 func (e *Server) LocalIP() string
@@ -755,7 +755,7 @@ func (e *Server) LocalIP() string
 LocalIP returns the local IPv4 address detected at startup, or 127.0.0.1 when it could not be determined.
 
 <a name="Server.Name"></a>
-### func \(\*Server\) [Name](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L410>)
+### func \(\*Server\) [Name](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L413>)
 
 ```go
 func (e *Server) Name() string
@@ -764,7 +764,7 @@ func (e *Server) Name() string
 Name returns server name
 
 <a name="Server.Service"></a>
-### func \(\*Server\) [Service](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L430>)
+### func \(\*Server\) [Service](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L433>)
 
 ```go
 func (e *Server) Service(name string) Service
@@ -773,7 +773,7 @@ func (e *Server) Service(name string) Service
 Service returns the registered service with the given name, or nil.
 
 <a name="Server.StartedAt"></a>
-### func \(\*Server\) [StartedAt](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L446>)
+### func \(\*Server\) [StartedAt](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L449>)
 
 ```go
 func (e *Server) StartedAt() time.Time

@@ -13,6 +13,7 @@ import (
 	"github.com/effective-security/porto/pkg/discovery"
 	"github.com/effective-security/porto/pkg/transport"
 	"github.com/effective-security/porto/tests/testutils"
+	"github.com/effective-security/xpki/v2/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/dig"
@@ -221,17 +222,64 @@ func TestStartFailureReleasesResources(t *testing.T) {
 	requireListenable(t, addr, "Start must release its listener on failure")
 	requireNoReloaders(t, "Start must stop the KeypairReloader on failure")
 
-	// JWT identities without a jwt.Parser fail in the identity provider,
-	// after discovery was injected.
+	// JWT identities without a jwt.Parser fail after discovery was injected.
 	cfg.IdentityMap = &roles.IdentityMap{}
 	cfg.IdentityMap.JWT.Enabled = true
 	srv, err = Start("no-jwt-parser", cfg, discoveryContainer(t), nil)
 	require.Error(t, err)
-	assert.ErrorContains(t, err, "unable to create roles AuthZ: jwt: JWT parser is required")
+	assert.ErrorContains(t, err, "identity_map: unable to get the token parser: ")
+	assert.ErrorContains(t, err, "jwt.Parser")
 	assert.Nil(t, srv)
 
 	requireListenable(t, addr, "Start must release its listener on an identity provider error")
 	requireNoReloaders(t, "Start must stop the KeypairReloader on an identity provider error")
+}
+
+// TestStartTokenParser checks that Start asks the container for the token
+// parser only when the identity map has a token method, and then fails with
+// the error of its constructor.
+func TestStartTokenParser(t *testing.T) {
+	t.Parallel()
+	errParser := errors.New("crypto provider is not available")
+	enabled := roles.JWTIdentityMap{Enabled: true}
+	for _, tc := range []struct {
+		name  string
+		roles *roles.IdentityMap
+		want  error
+	}{
+		{name: "no identity map"},
+		{name: "empty", roles: &roles.IdentityMap{}},
+		{
+			name: "tls and aws",
+			roles: &roles.IdentityMap{
+				TLS: roles.GenericIdentityMap{Enabled: true},
+				AWS: roles.AWSIdentityMap{Enabled: true},
+			},
+		},
+		{name: "jwt", roles: &roles.IdentityMap{JWT: enabled}, want: errParser},
+		{name: "jwt_dpop", roles: &roles.IdentityMap{DPoP: enabled}, want: errParser},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			built := 0
+			c := discoveryContainer(t)
+			require.NoError(t, c.Provide(func() (jwt.Parser, error) {
+				built++
+				return nil, errParser
+			}))
+			srv, err := Start("token-parser", &Config{IdentityMap: tc.roles}, c, nil)
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+				assert.ErrorContains(t, err, "identity_map: unable to get the token parser: ")
+				assert.Nil(t, srv)
+				assert.Equal(t, 1, built)
+				return
+			}
+			require.NoError(t, err)
+			t.Cleanup(srv.Close)
+			assert.Zero(t, built, "nothing uses the parser")
+		})
+	}
 }
 
 func TestConfigureListenersCleansUpOnError(t *testing.T) {

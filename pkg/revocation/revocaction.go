@@ -9,9 +9,11 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/effective-security/porto/pkg/cache"
+	"github.com/effective-security/porto/xhttp/httperror"
 	"github.com/effective-security/xlog"
 	"github.com/effective-security/xpki/v2/certutil"
 	"github.com/effective-security/xpki/v2/jwt"
+	"google.golang.org/grpc/codes"
 )
 
 var logger = xlog.NewPackageLogger("github.com/effective-security/gopkg", "revocation")
@@ -20,6 +22,13 @@ var (
 	// TimeNowFn to override in unit tests
 	TimeNowFn = time.Now
 )
+
+// ErrRevoked is returned, wrapped, by Validate for a token that was revoked.
+var ErrRevoked = errors.New("token revoked")
+
+// msgUnavailable is the client-facing message of the error Validate returns
+// when the revoked tokens cannot be read; the cause is only logged.
+const msgUnavailable = "unable to check token revocation"
 
 // snapshotTTL is how long a Redis scan of revoked token IDs is reused.
 const snapshotTTL = 5 * time.Minute
@@ -57,6 +66,13 @@ type reloadCall struct {
 	err error
 }
 
+// New returns a jwt.Revocation that keeps the revoked tokens in cache.
+//
+// Its Validate refuses a token in either case, but tells a revoked token
+// from a cache that does not answer: the first is ErrRevoked, the second an
+// *httperror.Error with HTTP 503 (gRPC Unavailable) that wraps the error of
+// the cache. gserver/roles answers the caller with the 503, so that a client
+// tries again later instead of signing in again.
 func New(cache cache.Provider) jwt.Revocation {
 	p := &provider{cache: cache}
 	// TODO: pubsub?
@@ -93,7 +109,12 @@ func (p *provider) load(ctx context.Context) error {
 	p.inflight = call
 	p.mu.Unlock()
 
+	// the scan ends with the request that started it: FINDINGS.md P-111
 	err := p.reload(ctx)
+	if err != nil {
+		// once for each scan, not for each request that waited for it
+		logger.ContextKV(ctx, xlog.ERROR, "reason", "reload", "err", err.Error())
+	}
 
 	p.mu.Lock()
 	p.inflight = nil
@@ -145,7 +166,10 @@ func (p *provider) reload(ctx context.Context) error {
 
 func (p *provider) Validate(ctx context.Context, token string, claims jwt.MapClaims) error {
 	if err := p.load(ctx); err != nil {
-		return err
+		// A new error for each caller: the waiters of a scan share err. The
+		// Unwrap of httperror skips the outermost error of a cause that wraps
+		// another, which must not be the one of the cache: hence WithStack.
+		return httperror.NewGrpcFromCtx(ctx, codes.Unavailable, msgUnavailable).WithCause(errors.WithStack(err))
 	}
 
 	exp := claims.TimeVal("exp")
@@ -160,7 +184,7 @@ func (p *provider) Validate(ctx context.Context, token string, claims jwt.MapCla
 	revoked := p.revoked[id]
 	p.mu.RUnlock()
 	if revoked {
-		return errors.New("token revoked")
+		return errors.WithStack(ErrRevoked)
 	}
 
 	return nil

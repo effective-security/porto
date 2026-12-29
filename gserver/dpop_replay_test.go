@@ -9,7 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
+	"regexp"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -93,9 +94,9 @@ func (c *replayClient) proof(t *testing.T, method, path string) string {
 }
 
 // startReplayServer starts one instance over store and returns a function
-// for each protocol that sends proof to it and reports whether the call was
-// authenticated.
-func (c *replayClient) startReplayServer(t *testing.T, store dpop.ReplayStore, serverTLS *gserver.TLSInfo) map[string]func(t *testing.T, proof string) bool {
+// for each protocol that sends proof to it and returns the status of the call,
+// as a gRPC code.
+func (c *replayClient) startReplayServer(t *testing.T, store dpop.ReplayStore, serverTLS *gserver.TLSInfo) map[string]func(t *testing.T, proof string) codes.Code {
 	t.Helper()
 	replay, err := dpop.NewSharedReplayCache(store, dpop.SharedReplayCacheConfig{})
 	require.NoError(t, err)
@@ -159,48 +160,65 @@ func (c *replayClient) startReplayServer(t *testing.T, store dpop.ReplayStore, s
 		return resp, string(b)
 	}
 
-	calls := map[string]func(t *testing.T, proof string) bool{
-		"REST": func(t *testing.T, proof string) bool {
+	calls := map[string]func(t *testing.T, proof string) codes.Code{
+		"REST": func(t *testing.T, proof string) codes.Code {
 			resp, body := send(t, http.MethodGet, deadlinePath, "", nil, proof)
-			if resp.StatusCode == http.StatusOK {
-				return true
+			switch resp.StatusCode {
+			case http.StatusOK:
+				return codes.OK
+			case http.StatusUnauthorized:
+				return codes.Unauthenticated
+			case http.StatusServiceUnavailable:
+				return codes.Unavailable
 			}
-			require.Equal(t, http.StatusUnauthorized, resp.StatusCode, body)
-			return false
+			require.Fail(t, "unexpected HTTP status", "%s: %s", resp.Status, body)
+			return codes.Unknown
 		},
-		"gRPC": func(t *testing.T, proof string) bool {
+		"gRPC": func(t *testing.T, proof string) codes.Code {
 			ctx, cancel := context.WithTimeout(t.Context(), echoTimeout)
 			defer cancel()
 			ctx = metadata.AppendToOutgoingContext(ctx,
 				header.Authorization, "DPoP "+c.token,
 				header.DPoP, proof)
 			_, err := callEcho(ctx, conn, []byte("hello"))
-			if err == nil {
-				return true
-			}
-			require.Equal(t, codes.Unauthenticated, status.Code(err), err.Error())
-			return false
+			return status.Code(err)
 		},
 	}
 	if serverTLS != nil {
 		// plaintext listeners do not serve gRPC-Web
-		calls["gRPC-Web"] = func(t *testing.T, proof string) bool {
-			msg, err := proto.Marshal(wrapperspb.Bytes([]byte("hello")))
-			require.NoError(t, err)
-			frame := binary.BigEndian.AppendUint32([]byte{0}, uint32(len(msg)))
-			resp, body := send(t, http.MethodPost, echoMethod, header.ApplicationGRPCWebProto, append(frame, msg...), proof)
+		calls["gRPC-Web"] = func(t *testing.T, proof string) codes.Code {
+			resp, body := send(t, http.MethodPost, echoMethod, header.ApplicationGRPCWebProto, grpcWebFrame(t, "hello"), proof)
 			require.Equal(t, http.StatusOK, resp.StatusCode, body)
-			// the status is a header of a response without a message, and
-			// in the trailer frame of the body otherwise
-			trailer := strings.ToLower(body) + "grpc-status: " + resp.Header.Get("Grpc-Status")
-			if strings.Contains(trailer, "grpc-status: 0") {
-				return true
-			}
-			require.Contains(t, trailer, "grpc-status: 16", "Unauthenticated")
-			return false
+			return grpcWebCode(t, resp, body)
 		}
 	}
 	return calls
+}
+
+// grpcWebFrame returns the gRPC-Web request body of an Echo call.
+func grpcWebFrame(t *testing.T, value string) []byte {
+	t.Helper()
+	msg, err := proto.Marshal(wrapperspb.Bytes([]byte(value)))
+	require.NoError(t, err)
+	return append(binary.BigEndian.AppendUint32([]byte{0}, uint32(len(msg))), msg...)
+}
+
+// grpcWebStatus matches the status in the trailer frame of a gRPC-Web body.
+var grpcWebStatus = regexp.MustCompile(`(?i)grpc-status: *(\d+)`)
+
+// grpcWebCode returns the status of a gRPC-Web response: a header when there
+// is no message, and in the trailer frame of the body otherwise.
+func grpcWebCode(t *testing.T, resp *http.Response, body string) codes.Code {
+	t.Helper()
+	val := resp.Header.Get("Grpc-Status")
+	if val == "" {
+		found := grpcWebStatus.FindStringSubmatch(body)
+		require.Len(t, found, 2, "no status in %q", body)
+		val = found[1]
+	}
+	code, err := strconv.Atoi(val)
+	require.NoError(t, err)
+	return codes.Code(code)
 }
 
 // replayTarget is the method and path of the call of each protocol.
@@ -222,12 +240,12 @@ func testReplay(t *testing.T, c *replayClient, store *countingStore, serverTLS *
 			target := replayTarget[name]
 			proof := c.proof(t, target[0], target[1])
 			before := store.calls.Load()
-			require.True(t, call(t, proof), "a new proof")
+			require.Equal(t, codes.OK, call(t, proof), "a new proof")
 			assert.Equal(t, before+1, store.calls.Load(), "one check per call")
-			assert.False(t, second[name](t, proof), "replayed to another instance")
-			assert.False(t, call(t, proof), "replayed to the same instance")
+			assert.Equal(t, codes.Unauthenticated, second[name](t, proof), "replayed to another instance")
+			assert.Equal(t, codes.Unauthenticated, call(t, proof), "replayed to the same instance")
 			assert.Equal(t, before+3, store.calls.Load(), "one check per call")
-			assert.True(t, second[name](t, c.proof(t, target[0], target[1])), "the next proof")
+			assert.Equal(t, codes.OK, second[name](t, c.proof(t, target[0], target[1])), "the next proof")
 		})
 	}
 }
@@ -255,7 +273,7 @@ func TestDPoPReplayAcrossInstances(t *testing.T) {
 	})
 }
 
-// A replay check that cannot be made is a refusal.
+// A replay check that cannot be made is a refusal, that asks to try again.
 func TestDPoPReplayStoreFails(t *testing.T) {
 	t.Parallel()
 	c := newReplayClient(t)
@@ -264,7 +282,7 @@ func TestDPoPReplayStoreFails(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			before := store.calls.Load()
 			target := replayTarget[name]
-			assert.False(t, call(t, c.proof(t, target[0], target[1])))
+			assert.Equal(t, codes.Unavailable, call(t, c.proof(t, target[0], target[1])))
 			assert.Equal(t, before+1, store.calls.Load())
 		})
 	}

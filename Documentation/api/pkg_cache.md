@@ -47,6 +47,13 @@ Config YAML/JSON fields: provider \(redis|memory\) and redis \{server, ttl, clie
 
 SetIfAbsent marks a key once: of concurrent callers, in any process that shares the store, one gets true until the ttl ends. It makes a Provider a dpop.ReplayStore, so that server instances refuse a DPoP proof another one accepted \(see gserver.WithDPoPReplayCache\).
 
+GetAndDelete takes an entry: it is Get and Delete in one operation, so that of concurrent callers, in any process that shares the store, only one gets the value, such as a one\-time code. It needs Redis 6.2 or later.
+
+```
+var login Login
+err = p.GetAndDelete(ctx, "code:"+code, &login) // ErrNotFound when it was used
+```
+
 TTL: a ttl of 0 means DefaultTTL for the memory provider and RedisConfig.TTL \(default 1h\) for Redis; KeepTTL stores the value without expiry \(Redis KEEPTTL\). The memory provider never evicts on its own: the caller must run CleanExpired periodically, and NowFunc can be overridden in tests to control its clock. GetOrSet reads through the cache on a miss and stores a successful getter result with the provider's default TTL. The getter returns a pointer to the value to store. On a miss, the destination must point to a concrete type; providers cannot reliably restore values into interface destinations. Concurrent misses may run the getter more than once.
 
 Pub/Sub: Subscribe returns a Subscription whose ReceiveMessage returns the next message, ctx.Err\(\) as soon as the context is done, or ErrClosed after Close; Close is idempotent, and closing the provider closes its subscriptions \(a Subscribe during or after that Close returns a subscription reporting ErrClosed\). A message published after Subscribe returns reaches the new subscriber: the Redis provider waits for the server to confirm the subscription, and a subscription it could not establish reports the error from ReceiveMessage. Delivery is at most once and Publish never waits for a subscriber: each subscriber buffers 100 undelivered messages; a memory subscriber whose buffer is full misses the message, and a Redis subscriber follows the go\-redis channel policy \(its reader waits up to one minute, then drops the message\). The memory provider delivers in\-process only; the Redis provider uses Redis channels, which are not prefixed.
@@ -110,7 +117,7 @@ var NowFunc = time.Now
 ```
 
 <a name="GetOrSet"></a>
-## func [GetOrSet](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L189>)
+## func [GetOrSet](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L214>)
 
 ```go
 func GetOrSet(ctx context.Context, p Provider, key string, value any, getter func() (any, error)) error
@@ -119,7 +126,7 @@ func GetOrSet(ctx context.Context, p Provider, key string, value any, getter fun
 GetOrSet decodes the cached value for key into value \(a non\-nil pointer\). On a miss it calls getter, which must return a pointer, and copies the pointed\-to result into value. A successful result is also stored with the provider's default TTL \(Set with ttl 0\). A cache write failure is returned without changing value. Interface destinations are unsupported on a miss because providers cannot reliably restore the getter's concrete type. Concurrent misses may call getter more than once. Errors other than a miss are returned as\-is.
 
 <a name="IsNotFoundError"></a>
-## func [IsNotFoundError](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L268>)
+## func [IsNotFoundError](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L293>)
 
 ```go
 func IsNotFoundError(err error) bool
@@ -142,7 +149,7 @@ type Config struct {
 ```
 
 <a name="Provider"></a>
-## type [Provider](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L85-L167>)
+## type [Provider](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L85-L182>)
 
 Provider is the cache interface implemented by the memory, Redis and proxy providers. Implementations are safe for concurrent use. A key is cleaned as a rooted path and stored under the provider prefix, so ".." cannot leave the prefix.
 
@@ -156,7 +163,9 @@ type Provider interface {
     // calls for the same key, from every process that shares the store,
     // exactly one returns true. ttl must be positive, there is no default,
     // and is rounded up to a millisecond. When the store fails it returns
-    // an error and the caller must not assume that the key was absent.
+    // an error and the caller must not assume that the key was absent. The
+    // key may be stored then: when the reply of Redis was lost, since the
+    // command is not sent again.
     //
     // It makes a Provider a dpop.ReplayStore: pass it to
     // dpop.NewSharedReplayCache to refuse replayed DPoP proofs. A Redis for
@@ -167,6 +176,19 @@ type Provider interface {
     // Get decodes the value stored under key into v, which must be a
     // non-nil pointer. It returns ErrNotFound for a missing or expired key.
     Get(ctx context.Context, key string, v any) error
+    // GetAndDelete decodes the value stored under key into v, as Get does,
+    // and removes the entry, in one operation: of concurrent calls for an
+    // entry, from every process that shares the store, only one gets it and
+    // the others return ErrNotFound. Use it for what must be used once, such
+    // as a one-time code, and give the key away only after the Set that stored
+    // it has returned: a Set may be repeated until then.
+    //
+    // When v is not a non-nil pointer the entry is kept. On any other error
+    // than that and ErrNotFound the entry may be gone: when its value cannot
+    // be decoded into v, or when the reply of Redis was lost, since the
+    // command is not sent again. The errors do not name the key, which can be
+    // a secret. Redis must be 6.2 or later (GETDEL).
+    GetAndDelete(ctx context.Context, key string, v any) error
     // Delete removes the keys; missing keys are not an error.
     Delete(ctx context.Context, keys ...string) error
     // CleanExpired removes expired entries from the memory provider;
@@ -306,7 +328,7 @@ func NewProxyProvider(prefix string, prov Provider) Provider
 NewProxyProvider returns a Provider that stores every key under prefix in prov, which cleans the combined key again; like a key, prefix cannot leave prov's namespace. ListKeys and Keys strip prefix again. Its Close is a no\-op \(the parent owns the connection\) and Publish/Subscribe pass channels through unprefixed.
 
 <a name="NewRedisProvider"></a>
-### func [NewRedisProvider](<https://github.com/effective-security/porto/blob/main/pkg/cache/redis.go#L44>)
+### func [NewRedisProvider](<https://github.com/effective-security/porto/blob/main/pkg/cache/redis.go#L48>)
 
 ```go
 func NewRedisProvider(cfg RedisConfig, prefix string) (Provider, error)
