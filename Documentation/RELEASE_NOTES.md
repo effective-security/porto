@@ -82,6 +82,10 @@
     to record a proof (P-110): 503 `unable to check DPoP proof`, in place of
     401 or guest. The request has to be sent again with a new proof. A proof
     that was used before is still 401.
+  - Requests that wait for a shared scan of the revoked tokens no longer fail
+    when the client of the request that started it goes away (P-111): one of
+    them scans again. A waiting request now returns when its own context
+    ends, and a scan that panics no longer blocks every request after it.
   - Code that compares the text of the error of `Validate` with the one of the
     cache must use `errors.Is`, which finds the cache error as the cause.
 - **`gserver.Start` fails when the token parser cannot be built** (P-109).
