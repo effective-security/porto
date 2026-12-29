@@ -60,11 +60,21 @@ type provider struct {
 }
 
 // reloadCall is one in-flight Redis scan shared by every caller that
-// arrived while the snapshot was stale.
+// arrived while the snapshot was stale; done is closed after err and canceled
+// are set.
 type reloadCall struct {
-	wg  sync.WaitGroup
-	err error
+	done chan struct{}
+	err  error
+	// canceled is set when the scan failed after the context of the request
+	// that made it ended.
+	canceled bool
+	// next is the scan that replaced a canceled one, guarded by provider.mu.
+	// Those who waited for this one share it, even if it is done already.
+	next *reloadCall
 }
+
+// errScanPanicked is what the callers that wait for a scan get when it panics.
+var errScanPanicked = errors.New("scan of the revoked tokens panicked")
 
 // New returns a jwt.Revocation that keeps the revoked tokens in cache.
 //
@@ -86,43 +96,100 @@ func (p *provider) snapshotFresh() bool {
 	return p.revoked != nil && !p.loadedAt.IsZero() && TimeNowFn().Sub(p.loadedAt) < snapshotTTL
 }
 
+// load refreshes a stale snapshot. The scan runs with the context of the
+// request that started it, and the others wait for it: a waiter returns its
+// own context error if that has ended, and when the shared scan failed after
+// its request ended, one waiter scans again and the others share that scan.
 func (p *provider) load(ctx context.Context) error {
-	p.mu.RLock()
-	fresh := p.snapshotFresh()
-	p.mu.RUnlock()
-	if fresh {
-		return nil
-	}
+	var canceled *reloadCall // the scan this request waited for in vain
+	for {
+		p.mu.RLock()
+		fresh := p.snapshotFresh()
+		p.mu.RUnlock()
+		if fresh {
+			return nil
+		}
 
-	p.mu.Lock()
-	if p.snapshotFresh() {
+		p.mu.Lock()
+		if p.snapshotFresh() {
+			p.mu.Unlock()
+			return nil
+		}
+		call := p.inflight
+		if canceled != nil && canceled.next != nil {
+			call = canceled.next
+		}
+		lead := call == nil
+		if lead {
+			call = &reloadCall{done: make(chan struct{})}
+			p.inflight = call
+		}
+		if canceled != nil {
+			canceled.next = call
+		}
 		p.mu.Unlock()
-		return nil
+		if lead {
+			return p.leadReload(ctx, call)
+		}
+
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+		}
+		if err := ctx.Err(); err != nil {
+			return errors.WithStack(err)
+		}
+		if !call.canceled {
+			return call.err
+		}
+		canceled = call
 	}
-	if call := p.inflight; call != nil {
+}
+
+// leadReload makes the scan of call and publishes its result to the waiters.
+// If the scan panics, the waiters are released with an error and the panic
+// continues on the request that made it.
+func (p *provider) leadReload(ctx context.Context, call *reloadCall) (err error) {
+	panicked := true
+	defer func() {
+		if panicked {
+			err = errScanPanicked
+		}
+		call.err = err
+		call.canceled = err != nil && !panicked && contextEnded(ctx)
+		if err != nil {
+			// once for each scan, not for each request that waited for it
+			logger.ContextKV(ctx, reloadLogLevel(ctx), "reason", "reload", "err", err.Error())
+		}
+		p.mu.Lock()
+		p.inflight = nil
 		p.mu.Unlock()
-		call.wg.Wait()
-		return call.err
-	}
-	call := &reloadCall{}
-	call.wg.Add(1)
-	p.inflight = call
-	p.mu.Unlock()
-
-	// the scan ends with the request that started it: FINDINGS.md P-111
-	err := p.reload(ctx)
-	if err != nil {
-		// once for each scan, not for each request that waited for it
-		logger.ContextKV(ctx, xlog.ERROR, "reason", "reload", "err", err.Error())
-	}
-
-	p.mu.Lock()
-	p.inflight = nil
-	p.mu.Unlock()
-	// Publish the error before Done so waiters that wake on Wait observe it.
-	call.err = err
-	call.wg.Done()
+		close(call.done)
+	}()
+	err = p.reload(ctx)
+	panicked = false
 	return err
+}
+
+// reloadLogLevel returns the level to log a failed scan with. A client that
+// went away says nothing about the cache, but a deadline that passed can be a
+// cache that hangs, so that one is an error.
+func reloadLogLevel(ctx context.Context) xlog.LogLevel {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return xlog.DEBUG
+	}
+	return xlog.ERROR
+}
+
+// contextEnded reports whether ctx is done, or its deadline has passed: a
+// socket deadline derived from ctx can fail a call before the timer of ctx
+// fires.
+func contextEnded(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && !time.Now().Before(deadline)
 }
 
 func (p *provider) reload(ctx context.Context) error {

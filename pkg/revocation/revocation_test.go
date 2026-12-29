@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/effective-security/porto/pkg/cache"
 	"github.com/effective-security/porto/xhttp/httperror"
+	"github.com/effective-security/xlog"
 	"github.com/effective-security/xpki/v2/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -364,6 +366,231 @@ func TestReloadErrorIsSharedAndRetried(t *testing.T) {
 	})
 }
 
+// staleGated returns a revocation list whose snapshot is stale, over a store
+// that holds the next scan at gate, and the number of scans so far.
+func staleGated(t *testing.T, gate *keyGate) (jwt.Revocation, *gatingCache, int) {
+	t.Helper()
+	store := &gatingCache{Provider: cache.NewMemoryProvider("test")}
+	p := New(store)
+	require.NoError(t, p.Validate(t.Context(), "token", claimsFor("user")))
+	ageSnapshot(p)
+	gate.started = make(chan struct{})
+	gate.release = make(chan struct{})
+	store.setGate(gate)
+	return p, store, store.callCount()
+}
+
+// validateAsync runs one Validate in a goroutine.
+func validateAsync(ctx context.Context, p jwt.Revocation) <-chan error {
+	res := make(chan error, 1)
+	go func() {
+		res <- p.Validate(ctx, "token", claimsFor("user"))
+	}()
+	return res
+}
+
+// TestReloadLeaderCanceled checks that the requests that wait for a scan do
+// not fail when the request that started it ends: one of them scans again.
+func TestReloadLeaderCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := &keyGate{}
+		p, store, before := staleGated(t, gate)
+
+		leaderCtx, cancel := context.WithCancel(t.Context())
+		leader := validateAsync(leaderCtx, p)
+		synctest.Wait()
+		const n = 8
+		waiters := make([]<-chan error, n)
+		for i := range n {
+			waiters[i] = validateAsync(t.Context(), p)
+		}
+		synctest.Wait()
+		require.Equal(t, before+1, store.callCount())
+
+		cancel()
+		requireUnavailable(t, <-leader, context.Canceled)
+		synctest.Wait()
+		assert.Equal(t, before+2, store.callCount(), "one waiter scans for all")
+
+		close(gate.release)
+		for _, res := range waiters {
+			assert.NoError(t, <-res)
+		}
+		assert.Equal(t, before+2, store.callCount())
+	})
+}
+
+// failAfterGate holds the first ListKeys until its context ends and fails the
+// others at once.
+type failAfterGate struct {
+	cache.Provider
+	calls atomic.Int32
+	err   error
+}
+
+func (c *failAfterGate) ListKeys(ctx context.Context, _, _ string, _ int) ([]string, string, error) {
+	if c.calls.Add(1) == 1 {
+		<-ctx.Done()
+		return nil, "", ctx.Err()
+	}
+	return nil, "", c.err
+}
+
+// TestReloadRetryErrorIsShared checks that the requests that waited for a scan
+// whose request ended share one new scan also when it fails at once, before
+// the others look for it.
+func TestReloadRetryErrorIsShared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &failAfterGate{
+			Provider: cache.NewMemoryProvider("test"),
+			err:      errors.New("cache is closed"),
+		}
+		p := New(store)
+		leaderCtx, cancel := context.WithCancel(t.Context())
+		leader := validateAsync(leaderCtx, p)
+		synctest.Wait()
+		const n = 50
+		waiters := make([]<-chan error, n)
+		for i := range n {
+			waiters[i] = validateAsync(t.Context(), p)
+		}
+		synctest.Wait()
+
+		cancel()
+		requireUnavailable(t, <-leader, context.Canceled)
+		for _, res := range waiters {
+			requireUnavailable(t, <-res, store.err)
+		}
+		assert.Equal(t, int32(2), store.calls.Load())
+
+		// a request that comes later scans again
+		requireUnavailable(t, p.Validate(t.Context(), "token", claimsFor("user")), store.err)
+		assert.Equal(t, int32(3), store.calls.Load())
+	})
+}
+
+// TestReloadWaiterEndedFirst checks that a waiter whose context has ended gets
+// that error also when the scan is done by the time it looks.
+func TestReloadWaiterEndedFirst(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 100 {
+		p := &provider{cache: cache.NewMemoryProvider("test")}
+		call := &reloadCall{done: make(chan struct{})}
+		close(call.done)
+		p.inflight = call
+		require.ErrorIs(t, p.load(ctx), context.Canceled)
+	}
+}
+
+// TestReloadWaiterCanceled checks that a request that waits for the scan of
+// another one returns when it ends, and leaves the scan running.
+func TestReloadWaiterCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := &keyGate{}
+		p, store, before := staleGated(t, gate)
+
+		leader := validateAsync(t.Context(), p)
+		synctest.Wait()
+		waiterCtx, cancel := context.WithCancel(t.Context())
+		waiter := validateAsync(waiterCtx, p)
+		synctest.Wait()
+
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-waiter:
+			requireUnavailable(t, err, context.Canceled)
+		default:
+			assert.Fail(t, "the waiter did not return")
+		}
+
+		close(gate.release)
+		assert.NoError(t, <-leader)
+		assert.Equal(t, before+1, store.callCount())
+	})
+}
+
+// TestReloadPanic checks that a scan that panics fails the requests that wait
+// for it, and that the next one scans again instead of waiting forever.
+func TestReloadPanic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := &keyGate{panics: true}
+		p, store, before := staleGated(t, gate)
+
+		leader := make(chan any, 1)
+		go func() {
+			defer func() { leader <- recover() }()
+			_ = p.Validate(t.Context(), "token", claimsFor("user"))
+		}()
+		synctest.Wait()
+		waiter := validateAsync(t.Context(), p)
+		synctest.Wait()
+
+		close(gate.release)
+		assert.Equal(t, "scan panicked", <-leader, "the panic is not hidden")
+		requireUnavailable(t, <-waiter, errScanPanicked)
+
+		store.setGate(nil)
+		assert.NoError(t, p.Validate(t.Context(), "token", claimsFor("user")))
+		assert.Equal(t, before+2, store.callCount())
+	})
+}
+
+// expiredContext is a context whose deadline has passed and whose timer has
+// not fired: a socket deadline derived from it can end a call first.
+type expiredContext struct {
+	context.Context
+}
+
+func (expiredContext) Deadline() (time.Time, bool) {
+	return time.Now().Add(-time.Millisecond), true
+}
+
+func TestContextEnded(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+	assert.False(t, contextEnded(t.Context()))
+	assert.False(t, contextEnded(ctx))
+	cancel()
+	assert.True(t, contextEnded(ctx))
+	assert.True(t, contextEnded(expiredContext{Context: t.Context()}))
+}
+
+func TestReloadLogLevel(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+
+	assert.Equal(t, xlog.ERROR, reloadLogLevel(t.Context()))
+	assert.Equal(t, xlog.ERROR, reloadLogLevel(expired), "the cache may hang")
+	assert.Equal(t, xlog.DEBUG, reloadLogLevel(canceled))
+}
+
+// TestReloadLeaderDeadline checks that a scan that fails at the deadline of
+// its request does not fail a request that has more time.
+func TestReloadLeaderDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := &keyGate{}
+		p, store, before := staleGated(t, gate)
+
+		leaderCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		leader := validateAsync(leaderCtx, p)
+		synctest.Wait()
+		waiter := validateAsync(t.Context(), p)
+
+		requireUnavailable(t, <-leader, context.DeadlineExceeded)
+		synctest.Wait()
+		close(gate.release)
+		assert.NoError(t, <-waiter)
+		assert.Equal(t, before+2, store.callCount())
+	})
+}
+
 func claimsFor(jti string) jwt.MapClaims {
 	return jwt.MapClaims{"sub": "user", "jti": jti, "exp": time.Now().Add(time.Hour).Unix()}
 }
@@ -396,6 +623,8 @@ type keyGate struct {
 	// freeze returns the page captured when the scan began, so a revoke
 	// stored while the scan is blocked is absent from the result.
 	freeze bool
+	// panics makes the scan panic when it is released.
+	panics bool
 }
 
 func (g *gatingCache) setGate(gate *keyGate) {
@@ -451,7 +680,14 @@ func (g *gatingCache) ListKeys(ctx context.Context, pattern, cursor string, coun
 		}
 	}
 	gate.once.Do(func() { close(gate.started) })
-	<-gate.release
+	select {
+	case <-gate.release:
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
+	}
+	if gate.panics {
+		panic("scan panicked")
+	}
 	if gate.err != nil {
 		return nil, "", gate.err
 	}
