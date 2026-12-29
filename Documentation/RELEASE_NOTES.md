@@ -62,11 +62,41 @@
     too. This includes `restserver` and `gserver`, whose router uses the
     decoded path and was not exposed.
 
+## Breaking changes (tokens that cannot be checked, token parser)
+
+- **A revocation list that cannot be read is HTTP 503, not 401** (P-108).
+  `pkg/revocation` returned an error without a type both for a revoked token
+  and for a cache that does not answer, so during an outage of the cache
+  `gserver` answered good tokens with 401 `invalid identity`, or took their
+  callers for guests, and clients signed in again. `Validate` now returns
+  `revocation.ErrRevoked` for a revoked token, and an `*httperror.Error` with
+  HTTP 503 `unavailable` (gRPC `Unavailable`) when the cache fails. No token
+  is accepted in either case.
+  - `gserver/roles` returns such a 503 of the token parser with and without
+    `strict`, for `jwt`, `jwt_dpop` and the auth cookie, and does not fall back
+    to the client certificate or to guest. During the outage a request that
+    carries a token gets 503 also on a path that a guest may use; list the
+    paths that must keep working in `skip_auth` (HTTP only). Other failures of
+    a token are answered as before.
+  - The same holds for a DPoP replay store (`WithDPoPReplayCache`) that fails
+    to record a proof (P-110): 503 `unable to check DPoP proof`, in place of
+    401 or guest. The request has to be sent again with a new proof. A proof
+    that was used before is still 401.
+  - Code that compares the text of the error of `Validate` with the one of the
+    cache must use `errors.Is`, which finds the cache error as the cause.
+- **`gserver.Start` fails when the token parser cannot be built** (P-109).
+  With an `identity_map` it asked the container for `jwt.Parser` always, and
+  logged an error of its constructor as `jwt.Parser not provided`. It now asks
+  only when `jwt` or `jwt_dpop` is enabled, and returns the error as
+  `identity_map: unable to get the token parser: ...`, in place of
+  `jwt: JWT parser is required`. A listener without a token method no longer
+  builds the parser and what the parser depends on.
+
 ## Breaking changes (cache, DPoP, conflict errors)
 
-- **`cache.Provider` has a new method**, `SetIfAbsent(ctx, key, ttl) (bool,
-  error)`. Other implementations must add it and generated mocks must be
-  generated again.
+- **`cache.Provider` has two new methods**, `SetIfAbsent(ctx, key, ttl) (bool,
+  error)` and `GetAndDelete(ctx, key, v) error`. Other implementations must
+  add them and generated mocks must be generated again.
 - **`ClientTLS` is `*tlsconfig.ClientTLS`** in `cache.RedisConfig` and
   `redisclient.Config`; it was `*gserver.TLSInfo`, which linked the server
   into every cache user. Replace the type where you build the configuration
@@ -208,7 +238,7 @@ for {
   `dpop.ReplayStore`, so instances that share a Redis refuse each other's
   proofs: pass `dpop.NewSharedReplayCache(provider,
   dpop.SharedReplayCacheConfig{})`. Only proofs bound to a valid access token
-  are recorded, and a store that fails refuses the proof. Go's HTTP transport
+  are recorded, and a store that fails refuses the proof with HTTP 503. Go's HTTP transport
   may resend an idempotent request, with the same proof, when a reused
   connection breaks; if the server processed the first copy, the second is
   refused and the caller has to repeat the call.
@@ -219,6 +249,13 @@ for {
   scheme and host of the request, for a server behind a proxy or on plain
   HTTP. Proofs for another host name are refused.
 - `cache.Provider.SetIfAbsent` marks a key for one caller until the ttl ends.
+- `cache.Provider.GetAndDelete` reads and removes an entry in one operation,
+  so that only one of concurrent callers gets it, such as a one-time code. It
+  needs Redis 6.2 or later (`GETDEL`). The Redis provider does not repeat a
+  `GetAndDelete` or a `SetIfAbsent` whose reply was lost, as it does other
+  calls: the call fails, where the second one would answer that the entry is
+  gone, or that the key is taken. It uses a second connection pool for them,
+  which connects on the first call.
 - `httperror.FailedPrecondition` builds an HTTP 409 `conflict` with the gRPC
   code `FailedPrecondition`.
 - `allow_any_exact` in `restserver/authz` (`Provider.AllowAnyExact`) allows

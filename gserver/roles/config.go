@@ -7,7 +7,10 @@ type IdentityMap struct {
 	DebugLogs bool `json:"debug_logs" yaml:"debug_logs"`
 	// Strict returns an error when an applicable auth method fails; without
 	// it the remaining methods are tried and the request falls back to guest.
-	// Cookie-based JWT failures never return an error.
+	// A cookie-based JWT that fails never returns an error. A JWT or DPoP
+	// token that could not be checked, since the parser failed with an
+	// *httperror.Error of HTTP 503 or the replay cache failed, always returns
+	// an error with HTTP 503, for cookies too.
 	Strict bool `json:"strict" yaml:"strict"`
 
 	// Cookies configuration

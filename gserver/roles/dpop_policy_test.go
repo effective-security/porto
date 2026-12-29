@@ -14,6 +14,7 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/effective-security/porto/gserver/roles"
 	"github.com/effective-security/porto/xhttp/header"
+	"github.com/effective-security/porto/xhttp/httperror"
 	"github.com/effective-security/porto/xhttp/identity"
 	"github.com/effective-security/xpki/v2/jwt"
 	"github.com/effective-security/xpki/v2/jwt/dpop"
@@ -168,6 +169,8 @@ func TestDPoPReplay(t *testing.T) {
 		for _, p := range []roles.IdentityProvider{first, second} {
 			id, err = restIdentity(t, p, dpopRESTURI, token, proof)
 			require.ErrorIs(t, err, dpop.ErrReplay)
+			var he *httperror.Error
+			assert.False(t, errors.As(err, &he), "a replay is a bad proof")
 			assert.Nil(t, id)
 		}
 
@@ -182,10 +185,20 @@ func TestDPoPReplay(t *testing.T) {
 	t.Run("a failed store refuses the proof", func(t *testing.T) {
 		t.Parallel()
 		errStore := errors.New("store is down")
-		p := c.provider(t, roles.JWTIdentityMap{}, roles.WithReplayCache(newRecordingCache(errStore)))
-		id, err := restIdentity(t, p, dpopRESTURI, token, c.proof(t, http.MethodGet, dpopRESTURI, nil))
-		require.ErrorIs(t, err, errStore)
-		assert.Nil(t, id)
+		for _, strict := range []bool{false, true} {
+			p, err := roles.New(&roles.IdentityMap{
+				Strict: strict,
+				DPoP:   roles.JWTIdentityMap{Enabled: true},
+			}, c.issuer, roles.WithReplayCache(newRecordingCache(errStore)))
+			require.NoError(t, err)
+			id, err := restIdentity(t, p, dpopRESTURI, token, c.proof(t, http.MethodGet, dpopRESTURI, nil))
+			require.ErrorIs(t, err, errStore)
+			var he *httperror.Error
+			require.ErrorAs(t, err, &he)
+			assert.Equal(t, http.StatusServiceUnavailable, he.HTTPStatus)
+			assert.Equal(t, "unable to check DPoP proof", he.Message)
+			assert.Nil(t, id)
+		}
 	})
 
 	t.Run("guest without strict", func(t *testing.T) {

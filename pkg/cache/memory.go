@@ -132,18 +132,52 @@ func (p *memProv) SetIfAbsent(_ context.Context, key string, ttl time.Duration) 
 // Get data
 func (p *memProv) Get(_ context.Context, key string, v any) error {
 	k := p.ns.key(key)
-	if ent, ok := p.cache.Load(k); ok {
-		e := ent.(*entry)
-		if e.live(NowFunc()) {
-			err := json.Unmarshal(e.data, v)
-			if err != nil {
-				return errors.Wrapf(err, "failed to unmarshal value: %s", k)
-			}
-			return nil
-		}
+	ent, _ := p.cache.Load(k)
+	data, err := liveData(ent)
+	if err != nil {
+		return err
 	}
+	if err = json.Unmarshal(data, v); err != nil {
+		return errors.Wrapf(err, "failed to unmarshal value: %s", k)
+	}
+	return nil
+}
 
-	return errors.WithStack(ErrNotFound)
+// GetAndDelete takes the entry of key
+func (p *memProv) GetAndDelete(_ context.Context, key string, v any) error {
+	// before the entry is removed
+	if err := checkTarget(v); err != nil {
+		return err
+	}
+	k := p.ns.key(key)
+	for {
+		// the expiry is checked before the entry is removed, so that one that
+		// expires meanwhile goes to the call that removed it
+		ent, _ := p.cache.Load(k)
+		data, err := liveData(ent)
+		if err != nil {
+			return err
+		}
+		if !p.cache.CompareAndDelete(k, ent) {
+			// another call took or replaced it: look again
+			continue
+		}
+		if err = json.Unmarshal(data, v); err != nil {
+			// without the key, which can be the secret: a one-time code
+			return errors.WithMessage(err, "failed to unmarshal value")
+		}
+		return nil
+	}
+}
+
+// liveData returns the value of ent, an *entry of the store or nil when
+// there was none, or ErrNotFound when it is missing or has expired.
+func liveData(ent any) ([]byte, error) {
+	e, ok := ent.(*entry)
+	if !ok || !e.live(NowFunc()) {
+		return nil, errors.WithStack(ErrNotFound)
+	}
+	return e.data, nil
 }
 
 // Delete data

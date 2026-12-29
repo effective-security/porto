@@ -63,7 +63,8 @@ func MaxSendMsgSize(size int) Option {
 //
 //	replay, err := dpop.NewSharedReplayCache(cacheProvider, dpop.SharedReplayCacheConfig{})
 //
-// A proof is refused when the store fails. Without this option, or with a
+// When the store fails the proof is refused with HTTP 503 (Unavailable).
+// Without this option, or with a
 // nil cache, a proof can be replayed while it is valid (about 10 minutes).
 func WithDPoPReplayCache(cache dpop.ReplayCache) Option {
 	return newFuncOption(func(o *options) {

@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"maps"
 	"net/url"
-	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +25,10 @@ type redisProv struct {
 	ns     namespace
 	cfg    RedisConfig
 	client *redis.Client
+	// once sends each command at most once, where client repeats one whose
+	// reply was lost: for GETDEL and SET NX, whose second run would answer
+	// for the first. It connects when it is first used.
+	once *redis.Client
 
 	// mu guards subs and closed, so that Subscribe cannot register a
 	// subscription that a concurrent Close would miss.
@@ -76,6 +80,11 @@ func NewRedisProvider(cfg RedisConfig, prefix string) (Provider, error) {
 		client: redis.NewClient(options),
 		subs:   make(map[*rsub]struct{}),
 	}
+	// NewClient copied the options
+	options.MaxRetries = -1
+	options.MinIdleConns = 0
+	options.PipelinePoolSize = -1 // no pool: it runs no pipelines
+	prov.once = redis.NewClient(options)
 
 	return prov, nil
 }
@@ -98,8 +107,10 @@ func (p *redisProv) Close() error {
 			err = errors.CombineErrors(err, cerr)
 		}
 	}
-	if cerr := p.client.Close(); cerr != nil {
-		err = errors.CombineErrors(err, errors.WithMessage(cerr, "failed to close redis client"))
+	for _, client := range []*redis.Client{p.client, p.once} {
+		if cerr := client.Close(); cerr != nil {
+			err = errors.CombineErrors(err, errors.WithMessage(cerr, "failed to close redis client"))
+		}
 	}
 	return err
 }
@@ -170,7 +181,7 @@ func (p *redisProv) SetIfAbsent(ctx context.Context, key string, ttl time.Durati
 		return false, err
 	}
 	k := p.ns.key(key)
-	stored, err := p.client.SetNX(ctx, k, presentValue, ttl).Result()
+	stored, err := p.once.SetNX(ctx, k, presentValue, ttl).Result()
 	if err != nil {
 		return false, errors.Wrapf(err, "failed to set key: %s", k)
 	}
@@ -179,41 +190,80 @@ func (p *redisProv) SetIfAbsent(ctx context.Context, key string, ttl time.Durati
 
 // Get data
 func (p *redisProv) Get(ctx context.Context, key string, v any) error {
-	rv := reflect.ValueOf(v)
-	if rv.Kind() != reflect.Pointer || rv.IsNil() {
-		return &json.InvalidUnmarshalError{Type: reflect.TypeOf(v)}
+	if err := checkTarget(v); err != nil {
+		return err
 	}
-
 	k := p.ns.key(key)
-	val := p.client.Get(ctx, k)
-	err := val.Err()
+	val, err := p.client.Get(ctx, k).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return errors.WithStack(ErrNotFound)
 		}
 		return errors.Wrapf(err, "failed to get key: %s", k)
 	}
+	if err = decodeValue(val, v); err != nil {
+		return errors.Wrapf(err, "failed to unmarshal value: %s", k)
+	}
+	return nil
+}
 
+// GetAndDelete takes the entry of key, with GETDEL
+func (p *redisProv) GetAndDelete(ctx context.Context, key string, v any) error {
+	// before the entry is removed
+	if err := checkTarget(v); err != nil {
+		return err
+	}
+	// the errors do not name the key, which can be the secret: a one-time code
+	k := p.ns.key(key)
+	val, err := p.once.GetDel(ctx, k).Result()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return errors.WithStack(ErrNotFound)
+		}
+		return errors.WithMessage(withoutKey(err, k), "failed to get and delete key")
+	}
+	if err = decodeValue(val, v); err != nil {
+		return errors.WithMessage(err, "failed to unmarshal value")
+	}
+	return nil
+}
+
+const (
+	// replyArgs starts the part of an unknown command reply that repeats the
+	// arguments, which the server may cut or escape.
+	replyArgs = ", with args"
+	// redactedKey replaces a key in an error reply.
+	redactedKey = "[REDACTED]"
+)
+
+// withoutKey returns err, or a new error without k, the stored name of the
+// key, when err is an error reply of the server that repeats the arguments of
+// the command. Other errors are of the connection and do not have it.
+func withoutKey(err error, k string) error {
+	var reply redis.Error
+	if !errors.As(err, &reply) {
+		return err
+	}
+	text := reply.Error()
+	msg, _, _ := strings.Cut(text, replyArgs)
+	msg = strings.ReplaceAll(msg, k, redactedKey)
+	if msg == text {
+		return err
+	}
+	return errors.New(msg)
+}
+
+// decodeValue decodes the stored value val into v: as it is into a string or
+// a byte slice, which Set stores raw, and from JSON otherwise.
+func decodeValue(val string, v any) error {
 	switch t := v.(type) {
 	case *string:
-		*t = val.Val()
+		*t = val
 	case *[]byte:
-		b, err := val.Bytes()
-		if err != nil {
-			return errors.Wrapf(err, "failed to get key: %s", k)
-		}
-		*t = b
+		*t = []byte(val)
 	default:
-		b, err := val.Bytes()
-		if err != nil {
-			return errors.Wrapf(err, "failed to get key: %s", k)
-		}
-		err = json.Unmarshal(b, v)
-		if err != nil {
-			return errors.Wrapf(err, "failed to unmarshal value: %s", k)
-		}
+		return json.Unmarshal([]byte(val), v)
 	}
-
 	return nil
 }
 

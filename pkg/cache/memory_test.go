@@ -93,6 +93,55 @@ func TestMemProv_SetIfAbsentCleanExpired(t *testing.T) {
 	}
 }
 
+// An entry that expires while a call takes it goes to that call: another call
+// may have been told already that the entry is gone. The clock here passes
+// the expiry as soon as the entry has left the store.
+func TestMemProv_GetAndDeleteExpiring(t *testing.T) {
+	oldNow := NowFunc
+	defer func() { NowFunc = oldNow }()
+	base := time.Unix(0, 0)
+	NowFunc = func() time.Time { return base }
+
+	ctx := t.Context()
+	p := NewMemoryProvider("take")
+	require.NoError(t, p.Set(ctx, "code", "v", time.Minute))
+	prov := p.(*memProv)
+	NowFunc = func() time.Time {
+		if _, ok := prov.cache.Load(prov.ns.key("code")); !ok {
+			return base.Add(time.Hour)
+		}
+		return base
+	}
+
+	var val string
+	require.NoError(t, p.GetAndDelete(ctx, "code", &val))
+	assert.Equal(t, "v", val)
+}
+
+// A value that replaces the one a call looks at is judged by its own expiry:
+// the clock here stores an expired value when it is first read.
+func TestMemProv_GetAndDeleteReplaced(t *testing.T) {
+	oldNow := NowFunc
+	defer func() { NowFunc = oldNow }()
+	base := time.Unix(0, 0)
+	now := func() time.Time { return base }
+	NowFunc = now
+
+	ctx := t.Context()
+	p := NewMemoryProvider("take")
+	require.NoError(t, p.Set(ctx, "code", "old", time.Minute))
+	NowFunc = func() time.Time {
+		NowFunc = now
+		assert.NoError(t, p.Set(ctx, "code", "expired", time.Second))
+		base = base.Add(2 * time.Second)
+		return time.Unix(0, 0)
+	}
+
+	val := "unchanged"
+	require.ErrorIs(t, p.GetAndDelete(ctx, "code", &val), ErrNotFound)
+	assert.Equal(t, "unchanged", val)
+}
+
 func TestMemProv_KeysRoot(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -59,6 +59,11 @@ func (p *proxyProv) Get(ctx context.Context, key string, v any) error {
 	return p.prov.Get(ctx, p.keyName(key), v)
 }
 
+// GetAndDelete takes the entry of key from prov
+func (p *proxyProv) GetAndDelete(ctx context.Context, key string, v any) error {
+	return p.prov.GetAndDelete(ctx, p.keyName(key), v)
+}
+
 // Delete data
 func (p *proxyProv) Delete(ctx context.Context, keys ...string) error {
 	if len(keys) == 0 {

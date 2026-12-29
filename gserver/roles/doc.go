@@ -11,6 +11,12 @@
 // subject, tenant and claims; unauthenticated requests receive the guest
 // identity.
 //
+// A token that could not be checked, because the parser fails with an
+// *httperror.Error of HTTP 503 (pkg/revocation does when its cache does not
+// answer) or the replay cache fails, is neither a bad token nor a guest: an
+// error with HTTP 503 is returned with and without strict, also for the token
+// of a cookie.
+//
 // For gRPC, DPoP proofs sign POST with an absolute htu of
 // https://<incoming :authority><full method path>. Relative-path proofs
 // fail authentication. A proxy must preserve that authority and method path.

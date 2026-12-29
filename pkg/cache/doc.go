@@ -58,6 +58,13 @@
 // dpop.ReplayStore, so that server instances refuse a DPoP proof another one
 // accepted (see gserver.WithDPoPReplayCache).
 //
+// GetAndDelete takes an entry: it is Get and Delete in one operation, so that
+// of concurrent callers, in any process that shares the store, only one gets
+// the value, such as a one-time code. It needs Redis 6.2 or later.
+//
+//	var login Login
+//	err = p.GetAndDelete(ctx, "code:"+code, &login) // ErrNotFound when it was used
+//
 // TTL: a ttl of 0 means DefaultTTL for the memory provider and
 // RedisConfig.TTL (default 1h) for Redis; KeepTTL stores the value without
 // expiry (Redis KEEPTTL). The memory provider never evicts on its own: the

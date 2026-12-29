@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"encoding/json"
+	"fmt"
 	"net"
 	"runtime"
 	"slices"
@@ -737,9 +739,11 @@ func provTest(t *testing.T, p cache.Provider, root string) {
 	//never expires
 
 	setIfAbsentTest(t, p)
+	getAndDeleteTest(t, p)
 
 	p = cache.NewProxyProvider("child", p)
 	setIfAbsentTest(t, p)
+	getAndDeleteTest(t, p)
 	for _, tc := range tcases {
 		err = p.Set(ctx, tc.name, tc.in, cache.KeepTTL)
 		require.NoError(t, err)
@@ -821,6 +825,224 @@ func TestRedisSetIfAbsentUnreachable(t *testing.T) {
 	stored, err := p.SetIfAbsent(t.Context(), "key", time.Minute)
 	require.ErrorContains(t, err, "failed to set key: /key: ")
 	assert.False(t, stored)
+}
+
+// getAndDeleteTest checks GetAndDelete on any provider: the entry is
+// decoded as by Get, and only one call gets it.
+func getAndDeleteTest(t *testing.T, p cache.Provider) {
+	t.Helper()
+	ctx := t.Context()
+	const key = "take"
+
+	var str string
+	var raw []byte
+	var cfg cache.Config
+	for _, tc := range []struct {
+		in, out any
+	}{
+		{in: "one-time", out: &str},
+		{in: []byte("raw"), out: &raw},
+		{in: cache.Config{Provider: "redis"}, out: &cfg},
+	} {
+		require.NoError(t, p.Set(ctx, key, tc.in, time.Minute))
+		require.NoError(t, p.GetAndDelete(ctx, key, tc.out))
+		testutils.CompareJSON(t, tc.in, tc.out)
+		require.ErrorIs(t, p.Get(ctx, key, tc.out), cache.ErrNotFound)
+
+		err := p.GetAndDelete(ctx, key, tc.out)
+		require.ErrorIs(t, err, cache.ErrNotFound)
+		assert.NotNil(t, errors.Unwrap(err), "a cache miss must carry a stack")
+		// a miss leaves the destination as it was
+		testutils.CompareJSON(t, tc.in, tc.out)
+	}
+
+	// an expired entry is missing
+	require.NoError(t, p.Set(ctx, key, "v", time.Millisecond))
+	time.Sleep(5 * time.Millisecond)
+	require.ErrorIs(t, p.GetAndDelete(ctx, key, &str), cache.ErrNotFound)
+
+	// a destination that cannot be decoded into is refused before the entry
+	// is taken
+	require.NoError(t, p.Set(ctx, key, "kept", time.Minute))
+	for _, dest := range []any{nil, str, (*string)(nil)} {
+		var invalid *json.InvalidUnmarshalError
+		require.ErrorAs(t, p.GetAndDelete(ctx, key, dest), &invalid)
+	}
+	require.NoError(t, p.Get(ctx, key, &str))
+	assert.Equal(t, "kept", str)
+
+	// an entry of another type is an error, and is taken
+	var num int
+	err := p.GetAndDelete(ctx, key, &num)
+	require.ErrorContains(t, err, "failed to unmarshal value: ")
+	assert.NotContains(t, err.Error(), key, "the key can be a secret")
+	assert.False(t, cache.IsNotFoundError(err))
+	require.ErrorIs(t, p.Get(ctx, key, &str), cache.ErrNotFound)
+
+	// of concurrent calls exactly one gets the entry
+	for range 20 {
+		require.NoError(t, p.Set(ctx, key, "code", time.Minute))
+		var wins atomic.Int32
+		var wg sync.WaitGroup
+		for range 32 {
+			wg.Go(func() {
+				var got string
+				err := p.GetAndDelete(ctx, key, &got)
+				if err == nil {
+					assert.Equal(t, "code", got)
+					wins.Add(1)
+					return
+				}
+				assert.ErrorIs(t, err, cache.ErrNotFound)
+			})
+		}
+		wg.Wait()
+		require.Equal(t, int32(1), wins.Load())
+	}
+}
+
+// A reply that is lost is an error, and the command is not sent again: a
+// second GETDEL could take an entry that was stored since, or report a miss
+// for the one that the first took, and a second SET NX would find the key of
+// the first and report it as another's, so that a new proof reads as a replay.
+func TestRedisNotRetried(t *testing.T) {
+	t.Parallel()
+	const key = "one-time-code"
+	for _, tc := range []struct {
+		command string
+		call    func(context.Context, cache.Provider) error
+		want    string
+	}{
+		{
+			command: "getdel",
+			call: func(ctx context.Context, p cache.Provider) error {
+				var val string
+				err := p.GetAndDelete(ctx, key, &val)
+				assert.NotContains(t, err.Error(), key, "the key can be a secret")
+				return err
+			},
+			want: "failed to get and delete key: ",
+		},
+		{
+			command: "set",
+			call: func(ctx context.Context, p cache.Provider) error {
+				stored, err := p.SetIfAbsent(ctx, key, time.Minute)
+				assert.False(t, stored)
+				return err
+			},
+			want: "failed to set key: /" + key + ": ",
+		},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			t.Parallel()
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, ln.Close()) })
+			var sent atomic.Int32
+			go func() {
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					go serveSilentRedis(conn, func(name string) {
+						if strings.EqualFold(name, tc.command) {
+							sent.Add(1)
+							_ = conn.Close()
+						}
+					})
+				}
+			}()
+			p, err := cache.NewRedisProvider(cache.RedisConfig{
+				Server: "redis://" + ln.Addr().String(),
+			}, "")
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, p.Close()) })
+
+			err = tc.call(t.Context(), p)
+			require.ErrorContains(t, err, tc.want)
+			assert.False(t, cache.IsNotFoundError(err))
+			assert.Equal(t, int32(1), sent.Load())
+		})
+	}
+}
+
+// An error reply of the server can repeat the arguments of the command, and
+// the key with them: before 6.2 Redis does so, as it has no GETDEL.
+func TestRedisGetAndDeleteErrorReply(t *testing.T) {
+	t.Parallel()
+	const code = "one-time-code"
+	for _, tc := range []struct {
+		name, reply, want string
+	}{
+		{
+			name:  "unknown command",
+			reply: "ERR unknown command 'getdel', with args beginning with: '/" + code + "' ",
+			want:  "failed to get and delete key: ERR unknown command 'getdel'",
+		},
+		{
+			name:  "key elsewhere",
+			reply: "CUSTOM no access to /" + code,
+			want:  "failed to get and delete key: CUSTOM no access to [REDACTED]",
+		},
+		{
+			name:  "key in the first word",
+			reply: "CUSTOM:/" + code + " denied",
+			want:  "failed to get and delete key: CUSTOM:[REDACTED] denied",
+		},
+		{
+			name:  "no key",
+			reply: "NOPERM this user has no permissions to run the 'getdel' command",
+			want:  "failed to get and delete key: NOPERM this user has no permissions to run the 'getdel' command",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, ln.Close()) })
+			go func() {
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					go serveSilentRedis(conn, func(name string) {
+						if strings.EqualFold(name, "getdel") {
+							_, _ = conn.Write([]byte("-" + tc.reply + "\r\n"))
+						}
+					})
+				}
+			}()
+			p, err := cache.NewRedisProvider(cache.RedisConfig{
+				Server: "redis://" + ln.Addr().String(),
+			}, "")
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, p.Close()) })
+
+			var val string
+			err = p.GetAndDelete(t.Context(), code, &val)
+			require.EqualError(t, err, tc.want)
+			assert.NotContains(t, fmt.Sprintf("%+v", err), code)
+		})
+	}
+}
+
+// A store that cannot be reached is an error and not a miss: the entry may
+// still be there.
+func TestRedisGetAndDeleteUnreachable(t *testing.T) {
+	t.Parallel()
+	p, err := cache.NewRedisProvider(cache.RedisConfig{
+		Server: "redis://127.0.0.1:1/0",
+	}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, p.Close()) })
+
+	var val string
+	err = p.GetAndDelete(t.Context(), "key", &val)
+	require.ErrorContains(t, err, "failed to get and delete key: ")
+	assert.NotContains(t, err.Error(), "/key")
+	assert.False(t, cache.IsNotFoundError(err))
 }
 
 // pubsubTimeout bounds every wait in pubsubTest; a Redis round trip is
