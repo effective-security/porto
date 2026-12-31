@@ -12,6 +12,8 @@ Values are JSON encoded on Set and decoded into the pointer passed to Get, so bo
 
 Keys: a key is cleaned as a rooted path and joined with the provider prefix, so "x", "/x" and "x/" name the same entry and ".." cannot leave the prefix \("../x" is "\<prefix\>/x"\); a proxy prefix is cleaned the same way. ListKeys takes a Redis glob pattern relative to the provider \('\*' and '?' also match '/', "\[...\]" sets, '\\' escapes\), matches the prefix literally and returns the matching unexpired keys relative to the provider, in the form Get accepts \(the key "" only for an empty pattern\); the memory provider implements the Redis matcher, so both backends list the same keys. ListKeys returns one page per call and a cursor for the next one, until the cursor comes back empty: Redis runs one SCAN with COUNT count, so a page can be empty or repeat a key; the memory provider returns up to count keys in order, each once. Keys, which runs Redis KEYS over the whole keyspace in one call, is deprecated.
 
+The cleaning keeps a key inside the prefix, not inside a part of it: "code/" followed by the input "../session/1" is the key "session/1". Build a key with a part that comes from a request with JoinKey, which returns an error for a part that is empty, is "." or "..", or has a "/".
+
 ```
 var p cache.Provider
 if cfg.Provider == "redis" {
@@ -50,8 +52,12 @@ SetIfAbsent marks a key once: of concurrent callers, in any process that shares 
 GetAndDelete takes an entry: it is Get and Delete in one operation, so that of concurrent callers, in any process that shares the store, only one gets the value, such as a one\-time code. It needs Redis 6.2 or later.
 
 ```
+key, err := cache.JoinKey("code", code) // code comes from the request
+if err != nil {
+	return err
+}
 var login Login
-err = p.GetAndDelete(ctx, "code:"+code, &login) // ErrNotFound when it was used
+err = p.GetAndDelete(ctx, key, &login) // ErrNotFound when it was used
 ```
 
 TTL: a ttl of 0 means DefaultTTL for the memory provider and RedisConfig.TTL \(default 1h\) for Redis; KeepTTL stores the value without expiry \(Redis KEEPTTL\). The memory provider never evicts on its own: the caller must run CleanExpired periodically, and NowFunc can be overridden in tests to control its clock. GetOrSet reads through the cache on a miss and stores a successful getter result with the provider's default TTL. The getter returns a pointer to the value to store. On a miss, the destination must point to a concrete type; providers cannot reliably restore values into interface destinations. Concurrent misses may run the getter more than once.
@@ -75,6 +81,7 @@ for {
 - [Variables](<#variables>)
 - [func GetOrSet\(ctx context.Context, p Provider, key string, value any, getter func\(\) \(any, error\)\) error](<#GetOrSet>)
 - [func IsNotFoundError\(err error\) bool](<#IsNotFoundError>)
+- [func JoinKey\(parts ...string\) \(string, error\)](<#JoinKey>)
 - [type Config](<#Config>)
 - [type Provider](<#Provider>)
   - [func NewMemoryProvider\(prefix string\) Provider](<#NewMemoryProvider>)
@@ -117,7 +124,7 @@ var NowFunc = time.Now
 ```
 
 <a name="GetOrSet"></a>
-## func [GetOrSet](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L214>)
+## func [GetOrSet](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L216>)
 
 ```go
 func GetOrSet(ctx context.Context, p Provider, key string, value any, getter func() (any, error)) error
@@ -126,13 +133,26 @@ func GetOrSet(ctx context.Context, p Provider, key string, value any, getter fun
 GetOrSet decodes the cached value for key into value \(a non\-nil pointer\). On a miss it calls getter, which must return a pointer, and copies the pointed\-to result into value. A successful result is also stored with the provider's default TTL \(Set with ttl 0\). A cache write failure is returned without changing value. Interface destinations are unsupported on a miss because providers cannot reliably restore the getter's concrete type. Concurrent misses may call getter more than once. Errors other than a miss are returned as\-is.
 
 <a name="IsNotFoundError"></a>
-## func [IsNotFoundError](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L293>)
+## func [IsNotFoundError](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L295>)
 
 ```go
 func IsNotFoundError(err error) bool
 ```
 
 IsNotFoundError reports whether err is or wraps ErrNotFound.
+
+<a name="JoinKey"></a>
+## func [JoinKey](<https://github.com/effective-security/porto/blob/main/pkg/cache/keys.go#L25>)
+
+```go
+func JoinKey(parts ...string) (string, error)
+```
+
+JoinKey joins the parts of a key with "/". It returns an error when there is no part, or when a part is empty, is "." or "..", or has a "/".
+
+Use it for a key with a part that comes from a request. A Provider, and a redisclient.RedisClient with a prefix, clean a key as a path: ".." cannot leave the prefix, but inside it "code/" followed by the input "../session/1" names the entry "session/1". A key that JoinKey returns is not changed by the cleaning, and different parts give different keys.
+
+The error has the position of the part, from 1, and not the part, which can be a secret such as a one\-time code. JoinKey does not escape glob metacharacters: its result is a key, not a pattern for ListKeys.
 
 <a name="Config"></a>
 ## type [Config](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L29-L34>)
@@ -149,9 +169,9 @@ type Config struct {
 ```
 
 <a name="Provider"></a>
-## type [Provider](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L85-L182>)
+## type [Provider](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L87-L184>)
 
-Provider is the cache interface implemented by the memory, Redis and proxy providers. Implementations are safe for concurrent use. A key is cleaned as a rooted path and stored under the provider prefix, so ".." cannot leave the prefix.
+Provider is the cache interface implemented by the memory, Redis and proxy providers. Implementations are safe for concurrent use. A key is cleaned as a rooted path and stored under the provider prefix, so ".." cannot leave the prefix. Inside the prefix it can still name another entry: "code/" followed by "../session/1" is the key "session/1". Build a key with a part that comes from a request with JoinKey, which refuses such a part.
 
 ```go
 type Provider interface {

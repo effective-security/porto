@@ -2,7 +2,6 @@ package revocation
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +31,12 @@ const msgUnavailable = "unable to check token revocation"
 
 // snapshotTTL is how long a Redis scan of revoked token IDs is reused.
 const snapshotTTL = 5 * time.Minute
+
+// revokedPrefix starts the cache key of every revoked token.
+const revokedPrefix = "/revoked/"
+
+// hashedPrefix marks a segment of a cache key that is the hash of a claim.
+const hashedPrefix = "porto-sha256:"
 
 // reloadPageSize is the count of each cache.Provider.ListKeys call of a
 // reload.
@@ -196,7 +201,7 @@ func (p *provider) reload(ctx context.Context) error {
 	revoked := make(map[string]bool)
 	cursor := ""
 	for {
-		keys, next, err := p.cache.ListKeys(ctx, "/revoked/*", cursor, reloadPageSize)
+		keys, next, err := p.cache.ListKeys(ctx, revokedPrefix+"*", cursor, reloadPageSize)
 		if err != nil {
 			return err
 		}
@@ -246,7 +251,7 @@ func (p *provider) Validate(ctx context.Context, token string, claims jwt.MapCla
 			exp.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339))
 	}
 
-	_, id := cacheKey(token, claims)
+	id := tokenID(token, claims)
 	p.mu.RLock()
 	revoked := p.revoked[id]
 	p.mu.RUnlock()
@@ -267,8 +272,8 @@ func (p *provider) Revoke(ctx context.Context, token string, claims jwt.MapClaim
 		return nil
 	}
 
-	key, id := cacheKey(token, claims)
-	err := p.cache.Set(ctx, key, exp.Format(time.RFC3339), exp.Sub(now))
+	id := tokenID(token, claims)
+	err := p.cache.Set(ctx, cacheKey(id, claims), exp.Format(time.RFC3339), exp.Sub(now))
 	if err != nil {
 		return errors.WithMessage(err, "failed to revoke")
 	}
@@ -295,10 +300,35 @@ func (p *provider) remember(id string) {
 	p.revoked = next
 }
 
-func cacheKey(token string, claims jwt.MapClaims) (string, string) {
+// tokenID returns the ID of a token in the snapshot, which is also the last
+// segment of its cache key.
+func tokenID(token string, claims jwt.MapClaims) string {
 	id := claims.String("jti")
 	if id == "" {
 		id = certutil.SHA1Base64([]byte(token))
 	}
-	return fmt.Sprintf("/revoked/%s/%s", claims.String("sub"), id), id
+	return keyPart(id)
+}
+
+// cacheKey returns the cache key of a revoked token with the ID that tokenID
+// returned. reload reads the ID back from the last segment.
+func cacheKey(id string, claims jwt.MapClaims) string {
+	key := revokedPrefix
+	if sub := claims.String("sub"); sub != "" {
+		key += keyPart(sub) + "/"
+	}
+	return key + id
+}
+
+// keyPart returns the value of a claim as one segment of a cache key: the
+// value itself, or hashedPrefix and its SHA-256 when cache.JoinKey refuses it.
+// An issuer can put a "/" or ".." in a claim, and the cleaning of the key would
+// then store the token under another ID, or outside revokedPrefix, where reload
+// does not find it. A value that starts with hashedPrefix is hashed too, so
+// that no two values share a segment.
+func keyPart(value string) string {
+	if _, err := cache.JoinKey(value); err != nil || strings.HasPrefix(value, hashedPrefix) {
+		return hashedPrefix + certutil.SHA256Hex([]byte(value))
+	}
+	return value
 }

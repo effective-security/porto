@@ -3,7 +3,41 @@ package cache
 import (
 	"path"
 	"strings"
+
+	"github.com/cockroachdb/errors"
 )
+
+// keySeparator separates the parts of a key.
+const keySeparator = "/"
+
+// JoinKey joins the parts of a key with "/". It returns an error when there
+// is no part, or when a part is empty, is "." or "..", or has a "/".
+//
+// Use it for a key with a part that comes from a request. A Provider, and a
+// redisclient.RedisClient with a prefix, clean a key as a path: ".." cannot
+// leave the prefix, but inside it "code/" followed by the input "../session/1" names
+// the entry "session/1". A key that JoinKey returns is not changed by the
+// cleaning, and different parts give different keys.
+//
+// The error has the position of the part, from 1, and not the part, which
+// can be a secret such as a one-time code. JoinKey does not escape glob
+// metacharacters: its result is a key, not a pattern for ListKeys.
+func JoinKey(parts ...string) (string, error) {
+	if len(parts) == 0 {
+		return "", errors.New("cache key has no parts")
+	}
+	for i, part := range parts {
+		switch {
+		case part == "":
+			return "", errors.Errorf("part %d of the cache key is empty", i+1)
+		case part == "." || part == "..":
+			return "", errors.Errorf(`part %d of the cache key is "." or ".."`, i+1)
+		case strings.Contains(part, keySeparator):
+			return "", errors.Errorf("part %d of the cache key has a %q", i+1, keySeparator)
+		}
+	}
+	return strings.Join(parts, keySeparator), nil
+}
 
 // namespace maps provider-relative keys and patterns to the names stored
 // under a prefix and back. The memory and Redis providers use the same

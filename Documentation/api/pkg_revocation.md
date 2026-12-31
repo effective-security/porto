@@ -54,7 +54,7 @@ var (
 ```
 
 <a name="New"></a>
-## func [New](<https://github.com/effective-security/porto/blob/main/pkg/revocation/revocaction.go#L86>)
+## func [New](<https://github.com/effective-security/porto/blob/main/pkg/revocation/revocaction.go#L91>)
 
 ```go
 func New(cache cache.Provider) jwt.Revocation

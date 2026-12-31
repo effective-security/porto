@@ -6,7 +6,50 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestJoinKey(t *testing.T) {
+	t.Parallel()
+	tcases := []struct {
+		name  string
+		parts []string
+		key   string
+		err   string
+	}{
+		{name: "one part", parts: []string{"code"}, key: "code"},
+		{name: "parts", parts: []string{"code", "a", "1"}, key: "code/a/1"},
+		{name: "dots inside a part", parts: []string{"code", "..a", "b..", "...", ".c"}, key: "code/..a/b../.../.c"},
+		{name: "other bytes", parts: []string{"code", `a:b*c?[d]\ %2F..`}, key: `code/a:b*c?[d]\ %2F..`},
+
+		{name: "no parts", err: "cache key has no parts"},
+		{name: "empty", parts: []string{"code", ""}, err: "part 2 of the cache key is empty"},
+		{name: "empty first", parts: []string{"", "code"}, err: "part 1 of the cache key is empty"},
+		{name: "dot", parts: []string{"code", "."}, err: `part 2 of the cache key is "." or ".."`},
+		{name: "dot dot", parts: []string{"code", "..", "x"}, err: `part 2 of the cache key is "." or ".."`},
+		{name: "only a slash", parts: []string{"code", "/"}, err: `part 2 of the cache key has a "/"`},
+		{name: "leading slash", parts: []string{"code", "/secret"}, err: `part 2 of the cache key has a "/"`},
+		{name: "trailing slash", parts: []string{"code", "secret/"}, err: `part 2 of the cache key has a "/"`},
+		{name: "another entry", parts: []string{"code", "../session/1"}, err: `part 2 of the cache key has a "/"`},
+	}
+	for _, tc := range tcases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			key, err := JoinKey(tc.parts...)
+			if tc.err != "" {
+				// the whole message: it must not repeat the part, which
+				// can be a secret
+				require.EqualError(t, err, tc.err)
+				assert.Empty(t, key)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.key, key)
+			ns := newNamespace("root")
+			assert.Equal(t, "root/"+tc.key, ns.key(key), "cleaning keeps a joined key")
+		})
+	}
+}
 
 func TestNamespace(t *testing.T) {
 	t.Parallel()

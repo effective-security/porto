@@ -379,7 +379,11 @@ _ = p.Set(ctx, "user:1", user, 10*time.Minute) // 0 => default TTL, cache.KeepTT
 err = p.Get(ctx, "user:1", &u)                  // cache.IsNotFoundError(err) on miss
 users := cache.NewProxyProvider("users", p)     // sub-namespace sharing the connection
 first, err := p.SetIfAbsent(ctx, "job:42", time.Hour) // true for one caller until the ttl ends
-err = p.GetAndDelete(ctx, "code:123", &login)         // one caller gets it, the others a miss
+key, err := cache.JoinKey("code", code) // for a part from a request: refuses "", ".", ".." and "/"
+if err != nil {
+	return err
+}
+err = p.GetAndDelete(ctx, key, &login) // one caller gets it, the others a miss
 ```
 
 ### Scheduler
