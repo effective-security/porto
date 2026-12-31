@@ -81,7 +81,9 @@ type Subscription interface {
 // Provider is the cache interface implemented by the memory, Redis and
 // proxy providers. Implementations are safe for concurrent use. A key is
 // cleaned as a rooted path and stored under the provider prefix, so ".."
-// cannot leave the prefix.
+// cannot leave the prefix. Inside the prefix it can still name another entry:
+// "code/" followed by "../session/1" is the key "session/1". Build a key with
+// a part that comes from a request with JoinKey, which refuses such a part.
 type Provider interface {
 	// Set stores v (JSON encoded, or raw for string/[]byte on Redis) under
 	// key. ttl == 0 applies the provider default, KeepTTL disables expiry.

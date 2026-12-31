@@ -68,7 +68,9 @@ type RateLimiter interface {
 
 // Provider is the Redis operations interface implemented by *RedisClient;
 // depend on it rather than on the concrete type. All keys are relative to
-// the client prefix. See the RedisClient methods for per-operation details.
+// the client prefix; build a key with a part that comes from a request with
+// cache.JoinKey of pkg/cache (see the package documentation). See the
+// RedisClient methods for per-operation details.
 type Provider interface {
 	io.Closer
 

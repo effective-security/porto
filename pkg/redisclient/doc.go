@@ -43,7 +43,11 @@
 // ".." cannot leave the prefix, and lock and rate-limit keys cannot leave
 // their "lock:" and "ratelimit:" namespaces; Keys and ScanKeys take Redis
 // glob patterns relative to the prefix, match the prefix literally and
-// return relative keys.
+// return relative keys. Inside the prefix ".." can still name another entry:
+// "code/" followed by the input "../session/1" is the key "session/1". Build a
+// key with a part that comes from a request with cache.JoinKey of
+// github.com/effective-security/porto/pkg/cache, which returns an error for a
+// part that is empty, is "." or "..", or has a "/".
 //
 // Values: string and []byte are stored as-is, everything else is JSON
 // encoded (see Marshal / UnmarshalStringCmd). Get and HGet return

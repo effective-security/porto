@@ -45,6 +45,15 @@
   `/revoked/*` with `cache.Provider.ListKeys`, one `SCAN` with
   `COUNT 1000` per call, until the iteration ends. A failed page fails
   the reload and keeps the previous snapshot, as a failed `KEYS` did.
+- `pkg/revocation` finds a revoked token whatever its claims hold (P-112). A
+  token with a `/` in its `jti`, a `jti` of `.` or `..`, or a `sub` with `..`
+  that leaves `/revoked/` was stored under a key that a reload did not read
+  back as its ID, so only the process that revoked the token refused it. Such
+  a claim is now stored as `porto-sha256:` and its SHA-256. The keys of other
+  tokens do not change, except those with a `/` in `sub`, which are found
+  under either key.
+  Tokens of the first kind that an earlier version revoked have to be revoked
+  again.
 
 ## Breaking changes (authorization of escaped slashes)
 
@@ -253,6 +262,12 @@ for {
   scheme and host of the request, for a server behind a proxy or on plain
   HTTP. Proofs for another host name are refused.
 - `cache.Provider.SetIfAbsent` marks a key for one caller until the ttl ends.
+- `cache.JoinKey(parts...)` joins the parts of a cache key and returns an
+  error for a part that is empty, is `.` or `..`, or has a `/`. Use it for a
+  part that comes from a request, with `cache.Provider` and with
+  `pkg/redisclient`: `..` cannot leave the prefix of a provider, but inside it
+  `code/` followed by the input `../session/1` is the key `session/1`. The
+  cleaning of keys does not change.
 - `cache.Provider.GetAndDelete` reads and removes an entry in one operation,
   so that only one of concurrent callers gets it, such as a one-time code. It
   needs Redis 6.2 or later (`GETDEL`). The Redis provider does not repeat a

@@ -20,6 +20,11 @@
 // returns up to count keys in order, each once. Keys, which runs Redis
 // KEYS over the whole keyspace in one call, is deprecated.
 //
+// The cleaning keeps a key inside the prefix, not inside a part of it:
+// "code/" followed by the input "../session/1" is the key "session/1". Build a
+// key with a part that comes from a request with JoinKey, which returns an
+// error for a part that is empty, is "." or "..", or has a "/".
+//
 //	var p cache.Provider
 //	if cfg.Provider == "redis" {
 //		p, err = cache.NewRedisProvider(*cfg.Redis, "/myapp")
@@ -62,8 +67,12 @@
 // of concurrent callers, in any process that shares the store, only one gets
 // the value, such as a one-time code. It needs Redis 6.2 or later.
 //
+//	key, err := cache.JoinKey("code", code) // code comes from the request
+//	if err != nil {
+//		return err
+//	}
 //	var login Login
-//	err = p.GetAndDelete(ctx, "code:"+code, &login) // ErrNotFound when it was used
+//	err = p.GetAndDelete(ctx, key, &login) // ErrNotFound when it was used
 //
 // TTL: a ttl of 0 means DefaultTTL for the memory provider and
 // RedisConfig.TTL (default 1h) for Redis; KeepTTL stores the value without

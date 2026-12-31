@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -56,6 +57,82 @@ func TestRevocation(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, p.Revoke(ctx, "token", cl))
 	assert.EqualError(t, p.Validate(ctx, "token", cl), "token revoked")
+}
+
+// TestRevokeSeenByOtherProcess checks that another process, which knows a
+// revoked token only from the cache, refuses it whatever its claims hold
+// (P-112), and that no other token is refused with it.
+func TestRevokeSeenByOtherProcess(t *testing.T) {
+	t.Parallel()
+	const prefix = "test"
+	exp := time.Now().Add(time.Hour).Unix()
+
+	tcases := []struct {
+		name string
+		sub  string
+		jti  string
+		// key is the stored key when the claims are used as they are
+		key string
+	}{
+		{name: "plain", sub: "user", jti: "1", key: "revoked/user/1"},
+		{name: "no sub", jti: "1", key: "revoked/1"},
+		{name: "no jti", sub: "user"},
+		{name: "jti with a slash", sub: "user", jti: "a/b"},
+		{name: "jti with a trailing slash", sub: "user", jti: "a/"},
+		{name: "jti is dot", sub: "user", jti: "."},
+		{name: "jti is dot dot", sub: "user", jti: ".."},
+		{name: "jti leaves revoked", sub: "user", jti: "../../session/1"},
+		{name: "sub is a URL", sub: "spiffe://domain/user", jti: "1"},
+		{name: "sub is dot dot", sub: "..", jti: "1"},
+		{name: "sub leaves revoked", sub: "a/../..", jti: "1"},
+	}
+	for _, tc := range tcases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			store := cache.NewMemoryProvider(prefix)
+			claims := jwt.MapClaims{"exp": exp}
+			if tc.sub != "" {
+				claims["sub"] = tc.sub
+			}
+			if tc.jti != "" {
+				claims["jti"] = tc.jti
+			}
+			require.NoError(t, New(store).Revoke(ctx, "token", claims))
+
+			keys, _, err := store.ListKeys(ctx, "*", "", 0)
+			require.NoError(t, err)
+			require.Len(t, keys, 1)
+			assert.True(t, strings.HasPrefix(keys[0], "revoked/"), keys[0])
+			if tc.key != "" {
+				assert.Equal(t, tc.key, keys[0], "the layout of earlier versions")
+			}
+
+			other := New(store)
+			require.ErrorIs(t, other.Validate(ctx, "token", claims), ErrRevoked)
+			// the last segment of "a/b" is another ID
+			assert.NoError(t, other.Validate(ctx, "token", jwt.MapClaims{"sub": tc.sub, "jti": "b", "exp": exp}))
+		})
+	}
+}
+
+// TestRevokeHashedIDIsDistinct checks that revoking a token whose jti is
+// stored as a hash does not refuse a token whose jti is the stored text.
+func TestRevokeHashedIDIsDistinct(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := cache.NewMemoryProvider("test")
+	exp := time.Now().Add(time.Hour).Unix()
+	require.NoError(t, New(store).Revoke(ctx, "token", jwt.MapClaims{"jti": "a/b", "exp": exp}))
+
+	keys, _, err := store.ListKeys(ctx, "revoked/*", "", 0)
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	claims := jwt.MapClaims{"jti": strings.TrimPrefix(keys[0], "revoked/"), "exp": exp}
+
+	require.NoError(t, New(store).Validate(ctx, "other", claims))
+	require.NoError(t, New(store).Revoke(ctx, "other", claims))
+	assert.ErrorIs(t, New(store).Validate(ctx, "other", claims), ErrRevoked)
 }
 
 var errRedisDown = errors.New("redis down")
@@ -186,7 +263,7 @@ func TestReloadPages(t *testing.T) {
 	const n = 2*reloadPageSize + 1
 	exp := time.Now().Add(time.Hour)
 	for i := range n {
-		key, _ := cacheKey("token", claimsFor(strconv.Itoa(i)))
+		key := cacheKey(tokenID("token", claimsFor(strconv.Itoa(i))), claimsFor(strconv.Itoa(i)))
 		require.NoError(t, mem.Set(ctx, key, exp.Format(time.RFC3339), time.Hour))
 	}
 
@@ -209,7 +286,7 @@ func TestReloadPageErrorKeepsSnapshot(t *testing.T) {
 	const n = reloadPageSize + 1
 	exp := time.Now().Add(time.Hour)
 	for i := range n {
-		key, _ := cacheKey("token", claimsFor(strconv.Itoa(i)))
+		key := cacheKey(tokenID("token", claimsFor(strconv.Itoa(i))), claimsFor(strconv.Itoa(i)))
 		require.NoError(t, mem.Set(ctx, key, exp.Format(time.RFC3339), time.Hour))
 	}
 
