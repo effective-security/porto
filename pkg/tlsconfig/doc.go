@@ -21,6 +21,9 @@
 //     tls.Config.GetClientCertificate on clients.
 //   - NewHTTPTransportWithReloader returns an http.RoundTripper whose client
 //     certificate is swapped in on reload.
+//   - WithFileReader is an option of every function that loads files, and of
+//     ClientTLS.Config: it reads them, at each reload too, with a reader of
+//     the caller in place of os.ReadFile.
 //   - UpdateCipherSuites maps cipher suite names to tls.Config.CipherSuites.
 //     The names come from tls.CipherSuites; suites in tls.InsecureCipherSuites
 //     and TLS 1.3 suites (not configurable in Go) are rejected.

@@ -186,10 +186,10 @@ type Provider struct {
 func New(cfg *Config) (*Provider, error)
 ```
 
-New builds a Provider from cfg with the default role mappers. Each Config.Allow entry must be "$\{path\}:$\{role\}\[,$\{role\}...\]", otherwise an error is returned. cfg must not be nil. Paths that do not start with "/" panic.
+New builds a Provider from cfg with the default role mappers. Each Config.Allow entry must be "$\{path\}:$\{role\}\[,$\{role\}...\]", otherwise an error is returned, as it is for a path that does not start with "/". cfg must not be nil.
 
 <a name="Provider.Allow"></a>
-### func \(\*Provider\) [Allow](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L367>)
+### func \(\*Provider\) [Allow](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L382>)
 
 ```go
 func (c *Provider) Allow(path string, roles ...string)
@@ -198,7 +198,7 @@ func (c *Provider) Allow(path string, roles ...string)
 Allow allows the specified roles access to this path and its children \[unless a specific Allow/AllowAny is called for a child path\]. Multiple calls to Allow for the same path are cumulative; empty role names are ignored. Panics if path does not start with "/".
 
 <a name="Provider.AllowAny"></a>
-### func \(\*Provider\) [AllowAny](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L334>)
+### func \(\*Provider\) [AllowAny](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L349>)
 
 ```go
 func (c *Provider) AllowAny(path string)
@@ -207,7 +207,7 @@ func (c *Provider) AllowAny(path string)
 AllowAny allows any request, including unauthenticated guests, access to this path and its children \[unless a specific Allow/AllowAny is called for a child path\]. It replaces any AllowAnyRole flag on the node; roles added with Allow are kept but ignored while AllowAny is set. Panics if path does not start with "/".
 
 <a name="Provider.AllowAnyExact"></a>
-### func \(\*Provider\) [AllowAnyExact](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L343>)
+### func \(\*Provider\) [AllowAnyExact](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L358>)
 
 ```go
 func (c *Provider) AllowAnyExact(path string)
@@ -216,7 +216,7 @@ func (c *Provider) AllowAnyExact(path string)
 AllowAnyExact allows any request, including unauthenticated guests, access to exactly this path. It takes precedence over the rules of the path and of its parents, and changes nothing for the paths under it. An HTTP request matches when it has the same path segments: an escaped slash is part of a segment, so "/a%2Fb" is not "/a/b". Panics if path does not start with "/".
 
 <a name="Provider.AllowAnyRole"></a>
-### func \(\*Provider\) [AllowAnyRole](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L359>)
+### func \(\*Provider\) [AllowAnyRole](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L374>)
 
 ```go
 func (c *Provider) AllowAnyRole(path string)
@@ -225,7 +225,7 @@ func (c *Provider) AllowAnyRole(path string)
 AllowAnyRole allows any request whose role is non\-empty and not the guest role access to this path and its children \[unless a specific Allow/AllowAny is called for a child path\]. Panics if path does not start with "/".
 
 <a name="Provider.Clone"></a>
-### func \(\*Provider\) [Clone](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L302>)
+### func \(\*Provider\) [Clone](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L317>)
 
 ```go
 func (c *Provider) Clone() *Provider
@@ -234,7 +234,7 @@ func (c *Provider) Clone() *Provider
 Clone returns a deep copy of this Provider \(tree, mappers and config\), so later mutations of the original do not affect the copy.
 
 <a name="Provider.NewHandler"></a>
-### func \(\*Provider\) [NewHandler](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L528>)
+### func \(\*Provider\) [NewHandler](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L543>)
 
 ```go
 func (c *Provider) NewHandler(delegate http.Handler) (http.Handler, error)
@@ -243,7 +243,7 @@ func (c *Provider) NewHandler(delegate http.Handler) (http.Handler, error)
 NewHandler returns a http.Handler that enforces the current authorization configuration. The handler works on a Clone of the Provider, so changes to the Provider after calling NewHandler do not affect previously created handlers. The handler maps the request to an identity via the role mapper, checks r.URL.Path against the tree and either writes a JSON denial \(401 unauthorized for a guest or empty role, 403 forbidden for any other role\) or passes the request to delegate. A path with an escaped slash must be allowed both decoded and by the segments it was sent with, because the delegate may route on either. OPTIONS requests, including CORS preflights, are authorized like any other method; a CORS middleware that answers preflights must run before this handler. It returns ErrNoRoleMapperSpecified or ErrNoPathsConfigured when the Provider is not usable.
 
 <a name="Provider.NewStreamServerInterceptor"></a>
-### func \(\*Provider\) [NewStreamServerInterceptor](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L577>)
+### func \(\*Provider\) [NewStreamServerInterceptor](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L592>)
 
 ```go
 func (c *Provider) NewStreamServerInterceptor() grpc.StreamServerInterceptor
@@ -252,7 +252,7 @@ func (c *Provider) NewStreamServerInterceptor() grpc.StreamServerInterceptor
 NewStreamServerInterceptor returns the streaming counterpart of NewUnaryInterceptor, checking access once when the stream is opened.
 
 <a name="Provider.NewUnaryInterceptor"></a>
-### func \(\*Provider\) [NewUnaryInterceptor](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L563>)
+### func \(\*Provider\) [NewUnaryInterceptor](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L578>)
 
 ```go
 func (c *Provider) NewUnaryInterceptor() grpc.UnaryServerInterceptor
@@ -261,7 +261,7 @@ func (c *Provider) NewUnaryInterceptor() grpc.UnaryServerInterceptor
 NewUnaryInterceptor returns a grpc.UnaryServerInterceptor that checks the identity from the gRPC role mapper against info.FullMethod and fails with httperror.Unauthorized \(codes.Unauthenticated\) for a guest or empty role and httperror.Forbidden \(codes.PermissionDenied\) for any other role when denied. Unlike NewHandler it uses the live Provider, not a clone, and does not require a configured tree \(an empty tree denies everything\).
 
 <a name="Provider.SetGRPCRoleMapper"></a>
-### func \(\*Provider\) [SetGRPCRoleMapper](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L325>)
+### func \(\*Provider\) [SetGRPCRoleMapper](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L340>)
 
 ```go
 func (c *Provider) SetGRPCRoleMapper(m func(ctx context.Context) identity.Identity)
@@ -270,7 +270,7 @@ func (c *Provider) SetGRPCRoleMapper(m func(ctx context.Context) identity.Identi
 SetGRPCRoleMapper configures the function that maps a gRPC context to the identity whose Role\(\) is authorized by the interceptors.
 
 <a name="Provider.SetRoleMapper"></a>
-### func \(\*Provider\) [SetRoleMapper](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L319>)
+### func \(\*Provider\) [SetRoleMapper](<https://github.com/effective-security/porto/blob/main/restserver/authz/authz.go#L334>)
 
 ```go
 func (c *Provider) SetRoleMapper(m func(r *http.Request) identity.Identity)

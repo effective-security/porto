@@ -37,7 +37,9 @@
 // Config YAML/JSON fields: server (redis:// or rediss:// URL), ttl,
 // client_tls {cert, key, trusted_ca, min_version}, user, password. Password
 // from Config overrides credentials embedded in the URL. Only the server address and
-// database are logged; a malformed URL is reported without the URL.
+// database are logged; the error for a URL that is refused repeats nothing of
+// it. WithTLSFileReader reads the files of client_tls with a reader of the
+// caller.
 //
 // Keys: a key is cleaned as a rooted path and joined with the prefix, so
 // ".." cannot leave the prefix, and lock and rate-limit keys cannot leave

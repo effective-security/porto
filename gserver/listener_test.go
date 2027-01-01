@@ -258,7 +258,7 @@ func TestConfigureListenersUsesBackoff(t *testing.T) {
 	cfg := &Config{
 		ListenURLs: []string{"http://127.0.0.1:0", "unix://" + sock},
 	}
-	sctxs, tlsInfo, err := configureListeners(cfg)
+	sctxs, tlsInfo, err := configureListeners(cfg, nil)
 	require.NoError(t, err)
 	assert.Nil(t, tlsInfo)
 	require.Len(t, sctxs, 2)
@@ -313,12 +313,12 @@ func TestConfigureListenersSchemes(t *testing.T) {
 		{
 			name:    "malformed URL",
 			urls:    []string{"http://[::1"},
-			wantErr: "missing ']' in host",
+			wantErr: "listen_urls[0] is not a valid URL",
 		},
 		{
 			name:    "https without TLS",
 			urls:    []string{"https://127.0.0.1:0"},
-			wantErr: "TLS key/cert must be provided for the url https://127.0.0.1:0 with HTTPS scheme",
+			wantErr: "TLS key/cert must be provided for listen_urls[0] with HTTPS scheme",
 		},
 		{
 			name:    "missing certificate",
@@ -360,7 +360,7 @@ func TestConfigureListenersSchemes(t *testing.T) {
 			sctxs, tlsInfo, err := configureListeners(&Config{
 				ListenURLs: tt.urls,
 				ServerTLS:  tt.tls,
-			})
+			}, nil)
 			if tt.wantErr != "" {
 				require.Error(t, err)
 				assert.ErrorContains(t, err, tt.wantErr)

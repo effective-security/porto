@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -117,6 +118,109 @@ func TestMetricsProviderValidation(t *testing.T) {
 			assert.Same(t, existing, cwSink, "a rejected call keeps the sinks")
 		})
 	}
+}
+
+// CheckMetrics refuses the providers that Metrics refuses, with the same
+// error, and leaves no collector, sink or listener. A sink that runs in the
+// process is the concern of Metrics alone.
+func TestCheckMetrics(t *testing.T) {
+	disabled := true
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, busy.Close()) })
+	both := &config.Metrics{
+		Provider: "prometheus,cloudwatch,inmem",
+		// an address in use: a check that binds fails
+		Prometheus:           &config.Prometheus{Addr: busy.Addr().String()},
+		CloudWatch:           &config.CloudWatch{AwsRegion: "us-west-2"},
+		EnableRuntimeMetrics: true,
+	}
+
+	tcases := []struct {
+		name string
+		cfg  *config.Metrics
+		err  string
+	}{
+		{name: "nil config"},
+		{name: "no provider", cfg: &config.Metrics{}},
+		{
+			name: "disabled",
+			cfg: &config.Metrics{
+				Disabled: &disabled,
+				Provider: "statsd",
+			},
+		},
+		{
+			name: "unknown provider",
+			cfg:  &config.Metrics{Provider: "inmem,statsd"},
+			err:  `metrics provider "statsd" not supported`,
+		},
+		{
+			name: "prometheus without section",
+			cfg:  &config.Metrics{Provider: "prometheus"},
+			err:  "metrics: provider prometheus requires the prometheus config section",
+		},
+		{
+			name: "cloudwatch without section",
+			cfg:  &config.Metrics{Provider: "cloudwatch"},
+			err:  "metrics: provider cloudwatch requires the cloudwatch config section",
+		},
+		{
+			name: "prometheus twice",
+			cfg: &config.Metrics{
+				Provider:   "prometheus,prometheus",
+				Prometheus: &config.Prometheus{},
+			},
+			err: "prometheus sink already initialized",
+		},
+		{
+			name: "cloudwatch twice",
+			cfg: &config.Metrics{
+				Provider:   "cloudwatch,cloudwatch",
+				CloudWatch: &config.CloudWatch{AwsRegion: "us-west-2"},
+			},
+			err: "cloudwatch sink already initialized",
+		},
+	}
+	for _, tc := range tcases {
+		t.Run(tc.name, func(t *testing.T) {
+			isolatePrometheus(t)
+			checked := CheckMetrics(tc.cfg)
+			closer, err := Metrics(tc.cfg, "test", "test", "v1", 1, nil)
+			assert.Nil(t, closer)
+			if tc.err == "" {
+				require.NoError(t, checked)
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, checked, tc.err)
+			require.EqualError(t, err, tc.err)
+		})
+	}
+
+	t.Run("leaves nothing", func(t *testing.T) {
+		isolatePrometheus(t)
+		before := runtime.NumGoroutine()
+		require.NoError(t, CheckMetrics(both))
+		assert.LessOrEqual(t, runtime.NumGoroutine(), before)
+		assert.Nil(t, promSink)
+		assert.Nil(t, cwSink)
+		families, err := prom.DefaultGatherer.Gather()
+		require.NoError(t, err)
+		assert.Empty(t, families)
+	})
+
+	t.Run("with a sink that runs", func(t *testing.T) {
+		isolatePrometheus(t)
+		cwSink = &cloudwatch.Sink{}
+		cfg := &config.Metrics{
+			Provider:   "cloudwatch",
+			CloudWatch: &config.CloudWatch{AwsRegion: "us-west-2"},
+		}
+		require.NoError(t, CheckMetrics(cfg))
+		_, err := Metrics(cfg, "test", "test", "v1", 1, nil)
+		require.EqualError(t, err, "cloudwatch sink already initialized")
+	})
 }
 
 // gaugeLabels returns the label pairs and value of the gauge named name in

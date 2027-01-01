@@ -5,6 +5,7 @@ import (
 	"net"
 	"runtime"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -284,13 +285,17 @@ func TestStartTokenParser(t *testing.T) {
 
 func TestConfigureListenersCleansUpOnError(t *testing.T) {
 	requireNoReloaders(t, "a KeypairReloader from another test is still running")
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, busy.Close()) })
 	addr := testutils.CreateBindAddr("127.0.0.1")
 	cfg := &Config{
-		ListenURLs: []string{"https://" + addr, "ftp://" + addr},
+		// the second address fails once the first one is open
+		ListenURLs: []string{"https://" + addr, "https://" + busy.Addr().String()},
 		ServerTLS:  lifecycleTLS,
 	}
-	sctxs, tlsInfo, err := configureListeners(cfg)
-	require.EqualError(t, err, `unsupported URL scheme "ftp"`)
+	sctxs, tlsInfo, err := configureListeners(cfg, nil)
+	require.ErrorIs(t, err, syscall.EADDRINUSE)
 	assert.Nil(t, sctxs)
 	assert.Nil(t, tlsInfo)
 

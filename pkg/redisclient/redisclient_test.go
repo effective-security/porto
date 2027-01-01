@@ -1135,10 +1135,10 @@ func TestConfigSecrets(t *testing.T) {
 		Server: "redis://user:" + password + "@127.0.0.1:bad/0",
 	})
 	require.Error(t, err)
-	assert.Equal(t, `invalid redis address: invalid port ":bad" after host`, err.Error())
+	assert.Equal(t, "invalid redis address: it is not a valid URL", err.Error())
 
 	_, err = redisclient.New(&redisclient.Config{Server: "http://127.0.0.1"})
-	require.EqualError(t, err, "invalid redis address: redis: invalid URL scheme: http")
+	require.EqualError(t, err, "invalid redis address: the scheme is not redis, rediss or unix")
 
 	// removal waits for in-flight log calls, so logs is safe to read after it
 	removeFormatter()

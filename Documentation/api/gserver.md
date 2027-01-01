@@ -36,6 +36,14 @@ defer srv.Close()
 <-srv.Err() // or wait for a signal
 ```
 
+Check reports, for a dry run, what Start would refuse in the configuration: the addresses, the files of server\_tls, the identity map and the authz rules. It opens no address and starts nothing:
+
+```
+if dryRun {
+	return gserver.Check(cfg, parser)
+}
+```
+
 With DPoP authentication, WithDPoPReplayCache refuses a proof that was used before. Instances of a server share the store of the cache.
 
 The container must provide discovery.Discovery and, when Config.IdentityMap enables JWT or DPoP authentication, a jwt.Parser. Config is typically loaded from YAML; see the yaml tags on Config for the field names.
@@ -43,6 +51,7 @@ The container must provide discovery.Discovery and, when Config.IdentityMap enab
 ## Index
 
 - [Variables](<#variables>)
+- [func Check\(cfg \*Config, parser jwt.Parser, opts ...Option\) error](<#Check>)
 - [func NewRequestValidationUnaryInterceptor\(\) grpc.UnaryServerInterceptor](<#NewRequestValidationUnaryInterceptor>)
 - [type CORS](<#CORS>)
   - [func \(c \*CORS\) GetAllowCredentials\(\) bool](<#CORS.GetAllowCredentials>)
@@ -64,6 +73,7 @@ The container must provide discovery.Discovery and, when Config.IdentityMap enab
   - [func WithDPoPReplayCache\(cache dpop.ReplayCache\) Option](<#WithDPoPReplayCache>)
   - [func WithMiddleware\(otherHandler Middleware\) Option](<#WithMiddleware>)
   - [func WithStreamServerInterceptor\(other grpc.StreamServerInterceptor\) Option](<#WithStreamServerInterceptor>)
+  - [func WithTLSFileReader\(reader tlsconfig.FileReader\) Option](<#WithTLSFileReader>)
   - [func WithUnaryServerInterceptor\(other grpc.UnaryServerInterceptor\) Option](<#WithUnaryServerInterceptor>)
 - [type RateLimit](<#RateLimit>)
   - [func \(c \*RateLimit\) GetEnabled\(\) bool](<#RateLimit.GetEnabled>)
@@ -107,8 +117,19 @@ var (
 )
 ```
 
+<a name="Check"></a>
+## func [Check](<https://github.com/effective-security/porto/blob/main/gserver/check.go#L17>)
+
+```go
+func Check(cfg *Config, parser jwt.Parser, opts ...Option) error
+```
+
+Check reports whether Start would refuse cfg, with the error of Start, for a dry run of a service. It checks Config.Validate, the scheme of each of ListenURLs against ServerTLS and its port, the files of ServerTLS with its minimum version and cipher suites, IdentityMap and Authz. It opens no address and starts no goroutine, so it does not tell whether an address is free; it does not look at Services, which are built by their factories.
+
+parser is the token parser of the container, or nil when it has none; it is needed when IdentityMap enables JWT or DPoP. Pass the options of Start: WithTLSFileReader is the reader of the files here too.
+
 <a name="NewRequestValidationUnaryInterceptor"></a>
-## func [NewRequestValidationUnaryInterceptor](<https://github.com/effective-security/porto/blob/main/gserver/serve.go#L803>)
+## func [NewRequestValidationUnaryInterceptor](<https://github.com/effective-security/porto/blob/main/gserver/serve.go#L861>)
 
 ```go
 func NewRequestValidationUnaryInterceptor() grpc.UnaryServerInterceptor
@@ -117,7 +138,7 @@ func NewRequestValidationUnaryInterceptor() grpc.UnaryServerInterceptor
 NewRequestValidationUnaryInterceptor returns a unary interceptor that calls Validate on requests implementing Validator and rejects the call with the returned error. A panic in Validate fails the call with Internal; panics in the handler are left to the interceptors around it. Start installs it after the log and rate\-limit interceptors, so invalid requests are logged, counted and limited.
 
 <a name="CORS"></a>
-## type [CORS](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L238-L266>)
+## type [CORS](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L237-L265>)
 
 CORS configures cross\-origin handling. When enabled the REST handler is wrapped with github.com/rs/cors; AllowedOrigins, ExposedHeaders and AllowCredentials are also applied to gRPC\-Web responses on TLS listeners. Both match origins the same way, including rs/cors origin patterns. Use AllowedOrigins with "\*" to allow every origin; an empty list allows none. "\*" cannot be combined with AllowCredentials: Start rejects that configuration \(see Validate\).
 
@@ -156,7 +177,7 @@ type CORS struct {
 ```
 
 <a name="CORS.GetAllowCredentials"></a>
-### func \(\*CORS\) [GetAllowCredentials](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L363>)
+### func \(\*CORS\) [GetAllowCredentials](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L394>)
 
 ```go
 func (c *CORS) GetAllowCredentials() bool
@@ -165,7 +186,7 @@ func (c *CORS) GetAllowCredentials() bool
 GetAllowCredentials returns the AllowCredentials flag; safe on a nil receiver.
 
 <a name="CORS.GetDebug"></a>
-### func \(\*CORS\) [GetDebug](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L358>)
+### func \(\*CORS\) [GetDebug](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L389>)
 
 ```go
 func (c *CORS) GetDebug() bool
@@ -174,7 +195,7 @@ func (c *CORS) GetDebug() bool
 GetDebug returns the Debug flag; safe on a nil receiver.
 
 <a name="CORS.GetEnabled"></a>
-### func \(\*CORS\) [GetEnabled](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L353>)
+### func \(\*CORS\) [GetEnabled](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L384>)
 
 ```go
 func (c *CORS) GetEnabled() bool
@@ -183,7 +204,7 @@ func (c *CORS) GetEnabled() bool
 GetEnabled returns true when CORS is configured and enabled; safe on a nil receiver.
 
 <a name="CORS.GetOptionsPassthrough"></a>
-### func \(\*CORS\) [GetOptionsPassthrough](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L379>)
+### func \(\*CORS\) [GetOptionsPassthrough](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L410>)
 
 ```go
 func (c *CORS) GetOptionsPassthrough() bool
@@ -192,7 +213,7 @@ func (c *CORS) GetOptionsPassthrough() bool
 GetOptionsPassthrough returns the OptionsPassthrough flag; safe on a nil receiver.
 
 <a name="CORS.Validate"></a>
-### func \(\*CORS\) [Validate](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L371>)
+### func \(\*CORS\) [Validate](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L402>)
 
 ```go
 func (c *CORS) Validate() error
@@ -201,7 +222,7 @@ func (c *CORS) Validate() error
 Validate returns an error when an enabled CORS block combines the "\*" origin with AllowCredentials, which would let every web origin read credentialed responses. A nil or disabled CORS is valid. Start calls it through Config.Validate.
 
 <a name="Config"></a>
-## type [Config](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L59-L160>)
+## type [Config](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L58-L159>)
 
 Config is the server configuration passed to Start. It is usually unmarshalled from YAML/JSON; the yaml and json tags give the field names.
 
@@ -311,16 +332,16 @@ type Config struct {
 ```
 
 <a name="Config.ParseListenURLs"></a>
-### func \(\*Config\) [ParseListenURLs](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L316>)
+### func \(\*Config\) [ParseListenURLs](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L319>)
 
 ```go
 func (c *Config) ParseListenURLs() ([]*url.URL, error)
 ```
 
-ParseListenURLs parses ListenURLs into URLs, returning an error for any malformed entry.
+ParseListenURLs parses ListenURLs into URLs, returning an error for any malformed entry. The error names the entry by its index and does not repeat it, since a URL can have credentials.
 
 <a name="Config.Validate"></a>
-### func \(\*Config\) [Validate](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L274>)
+### func \(\*Config\) [Validate](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L273>)
 
 ```go
 func (c *Config) Validate() error
@@ -329,7 +350,7 @@ func (c *Config) Validate() error
 Validate returns an error for a configuration Start cannot serve safely: an invalid TrustedProxyCIDRs entry, an invalid CORS block \(see CORS.Validate\), an invalid enabled RateLimit block \(see RateLimit.Validate\), a Timeout block that sets both Shutdown and its former name Request or, while CORS is enabled, an HTTPHeaders entry that would set an Access\-Control\-\* header outside the CORS policy. Start runs the same checks.
 
 <a name="GRPCRegistrator"></a>
-## type [GRPCRegistrator](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L62-L65>)
+## type [GRPCRegistrator](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L63-L66>)
 
 GRPCRegistrator is an optional interface a Service implements to expose gRPC services; it is invoked once per gRPC server instance \(secure and insecure\).
 
@@ -341,7 +362,7 @@ type GRPCRegistrator interface {
 ```
 
 <a name="GServer"></a>
-## type [GServer](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L70-L99>)
+## type [GServer](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L71-L100>)
 
 GServer is the server handle passed to ServiceFactory functions and returned by Start. Services use it to register themselves and to query server state; it is safe for concurrent reads after Start returns.
 
@@ -379,7 +400,7 @@ type GServer interface {
 ```
 
 <a name="Start"></a>
-### func [Start](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L145-L151>)
+### func [Start](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L146-L152>)
 
 ```go
 func Start(name string, cfg *Config, container *dig.Container, serviceFactories map[string]ServiceFactory, opts ...Option) (GServer, error)
@@ -388,7 +409,7 @@ func Start(name string, cfg *Config, container *dig.Container, serviceFactories 
 Start creates the services from serviceFactories, opens the listeners from cfg.ListenURLs and begins serving in background goroutines, returning the running server. The container must provide discovery.Discovery and, when cfg.IdentityMap enables JWT or DPoP, a jwt.Parser; the parser is not asked for otherwise, and an error of its constructor fails Start. On error the created services are closed, the opened listeners are closed, the TLS reloader is stopped and the error is returned; on success the caller must eventually call Close. Serve errors are reported on Err.
 
 <a name="KeepAliveCfg"></a>
-## type [KeepAliveCfg](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L165-L174>)
+## type [KeepAliveCfg](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L164-L173>)
 
 KeepAliveCfg configures gRPC keepalive. MinTime sets the enforcement policy; Interval and Timeout are only applied when both are positive. MaxConnectionIdle is always 5 minutes.
 
@@ -406,7 +427,7 @@ type KeepAliveCfg struct {
 ```
 
 <a name="Middleware"></a>
-## type [Middleware](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L11>)
+## type [Middleware](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L12>)
 
 Middleware wraps an http.Handler; it is applied by WithMiddleware.
 
@@ -415,7 +436,7 @@ type Middleware func(handler http.Handler) http.Handler
 ```
 
 <a name="Option"></a>
-## type [Option](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L14-L16>)
+## type [Option](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L15-L17>)
 
 Option customizes a Server created by Start.
 
@@ -426,7 +447,7 @@ type Option interface {
 ```
 
 <a name="MaxRecvMsgSize"></a>
-### func [MaxRecvMsgSize](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L46>)
+### func [MaxRecvMsgSize](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L47>)
 
 ```go
 func MaxRecvMsgSize(size int) Option
@@ -435,7 +456,7 @@ func MaxRecvMsgSize(size int) Option
 MaxRecvMsgSize sets the maximum gRPC message size a client can send, overriding Config.MaxRecvMsgSize.
 
 <a name="MaxSendMsgSize"></a>
-### func [MaxSendMsgSize](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L54>)
+### func [MaxSendMsgSize](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L55>)
 
 ```go
 func MaxSendMsgSize(size int) Option
@@ -444,7 +465,7 @@ func MaxSendMsgSize(size int) Option
 MaxSendMsgSize sets the maximum gRPC message size the server can send, overriding Config.MaxSendMsgSize.
 
 <a name="WithDPoPReplayCache"></a>
-### func [WithDPoPReplayCache](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L69>)
+### func [WithDPoPReplayCache](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L70>)
 
 ```go
 func WithDPoPReplayCache(cache dpop.ReplayCache) Option
@@ -459,7 +480,7 @@ replay, err := dpop.NewSharedReplayCache(cacheProvider, dpop.SharedReplayCacheCo
 When the store fails the proof is refused with HTTP 503 \(Unavailable\). Without this option, or with a nil cache, a proof can be replayed while it is valid \(about 10 minutes\).
 
 <a name="WithMiddleware"></a>
-### func [WithMiddleware](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L21>)
+### func [WithMiddleware](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L22>)
 
 ```go
 func WithMiddleware(otherHandler Middleware) Option
@@ -468,7 +489,7 @@ func WithMiddleware(otherHandler Middleware) Option
 WithMiddleware adds an HTTP middleware to the REST handler chain. It runs after the built\-in middlewares \(identity, authz, logging\), closest to the router; multiple middlewares wrap in the order given.
 
 <a name="WithStreamServerInterceptor"></a>
-### func [WithStreamServerInterceptor](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L38>)
+### func [WithStreamServerInterceptor](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L39>)
 
 ```go
 func WithStreamServerInterceptor(other grpc.StreamServerInterceptor) Option
@@ -476,8 +497,17 @@ func WithStreamServerInterceptor(other grpc.StreamServerInterceptor) Option
 
 WithStreamServerInterceptor appends a gRPC stream interceptor after the built\-in chain \(logging, correlation, rate limit, identity, authz\).
 
+<a name="WithTLSFileReader"></a>
+### func [WithTLSFileReader](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L79>)
+
+```go
+func WithTLSFileReader(reader tlsconfig.FileReader) Option
+```
+
+WithTLSFileReader reads the files of Config.ServerTLS \(the certificate, the key, the CA files and the OCSP staple\) with reader in place of os.ReadFile, at each reload too; see tlsconfig.WithFileReader.
+
 <a name="WithUnaryServerInterceptor"></a>
-### func [WithUnaryServerInterceptor](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L30>)
+### func [WithUnaryServerInterceptor](<https://github.com/effective-security/porto/blob/main/gserver/options.go#L31>)
 
 ```go
 func WithUnaryServerInterceptor(other grpc.UnaryServerInterceptor) Option
@@ -486,7 +516,7 @@ func WithUnaryServerInterceptor(other grpc.UnaryServerInterceptor) Option
 WithUnaryServerInterceptor appends a gRPC unary interceptor after the built\-in chain \(panic recovery, correlation, logging, rate limit, validation, identity, authz\).
 
 <a name="RateLimit"></a>
-## type [RateLimit](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L389-L426>)
+## type [RateLimit](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L420-L457>)
 
 RateLimit configures the per\-client token bucket rate limiter \(github.com/didip/tollbooth\) of each listener. It answers a limited REST request with HTTP 429 and a limited gRPC or gRPC\-Web call with ResourceExhausted; both are logged and counted like other responses of their protocol. An enabled block must pass Validate; Start rejects one that does not.
 
@@ -532,7 +562,7 @@ type RateLimit struct {
 ```
 
 <a name="RateLimit.GetEnabled"></a>
-### func \(\*RateLimit\) [GetEnabled](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L429>)
+### func \(\*RateLimit\) [GetEnabled](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L460>)
 
 ```go
 func (c *RateLimit) GetEnabled() bool
@@ -541,7 +571,7 @@ func (c *RateLimit) GetEnabled() bool
 GetEnabled returns true when rate limiting is configured and enabled; safe on a nil receiver.
 
 <a name="RateLimit.GetLogRejections"></a>
-### func \(\*RateLimit\) [GetLogRejections](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L434>)
+### func \(\*RateLimit\) [GetLogRejections](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L465>)
 
 ```go
 func (c *RateLimit) GetLogRejections() bool
@@ -550,7 +580,7 @@ func (c *RateLimit) GetLogRejections() bool
 GetLogRejections returns true when rejected requests are logged; safe on a nil receiver.
 
 <a name="RateLimit.Validate"></a>
-### func \(\*RateLimit\) [Validate](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L444>)
+### func \(\*RateLimit\) [Validate](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L475>)
 
 ```go
 func (c *RateLimit) Validate() error
@@ -559,7 +589,7 @@ func (c *RateLimit) Validate() error
 Validate returns an error when rate limiting is enabled with settings that would not limit as configured: a RequestsPerSecond that is not positive, a negative or sub\-second ExpirationTTL, a HeadersIPLookups entry tollbooth does not understand, or a Metods entry that is not an upper\-case method name. A nil or disabled RateLimit is valid. Start calls it through Config.Validate.
 
 <a name="RouteRegistrator"></a>
-## type [RouteRegistrator](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L55-L58>)
+## type [RouteRegistrator](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L56-L59>)
 
 RouteRegistrator is an optional interface a Service implements to expose REST endpoints; it is invoked once per listener when the router is built.
 
@@ -571,7 +601,7 @@ type RouteRegistrator interface {
 ```
 
 <a name="Server"></a>
-## type [Server](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L104-L135>)
+## type [Server](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L105-L136>)
 
 Server is the GServer implementation returned by Start. It owns the listeners, the per\-listener HTTP and gRPC servers, and the registered services. Use Start to construct it; the zero value is not usable.
 
@@ -674,7 +704,7 @@ stopped server
 </details>
 
 <a name="Server.AddService"></a>
-### func \(\*Server\) [AddService](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L426>)
+### func \(\*Server\) [AddService](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L440>)
 
 ```go
 func (e *Server) AddService(svc Service)
@@ -683,7 +713,7 @@ func (e *Server) AddService(svc Service)
 AddService registers svc by its Name, replacing any service with the same name. It must be called from a ServiceFactory, before Start begins serving; the services map is not synchronized.
 
 <a name="Server.Close"></a>
-### func \(\*Server\) [Close](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L328>)
+### func \(\*Server\) [Close](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L342>)
 
 ```go
 func (e *Server) Close()
@@ -692,7 +722,7 @@ func (e *Server) Close()
 Close gracefully shuts down all servers/listeners. It waits up to Config.Timeout.Shutdown \(default 10s\) for in\-flight requests to finish, then stops the remaining ones. It then closes the services and listeners and stops the TLS certificate reloader. The teardown runs once, so services are closed once; a later or concurrent call returns after the teardown has finished.
 
 <a name="Server.Configuration"></a>
-### func \(\*Server\) [Configuration](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L419>)
+### func \(\*Server\) [Configuration](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L433>)
 
 ```go
 func (e *Server) Configuration() *Config
@@ -701,7 +731,7 @@ func (e *Server) Configuration() *Config
 Configuration returns a pointer to the server's copy of the Config; mutating it after Start has no effect on already configured listeners.
 
 <a name="Server.Discovery"></a>
-### func \(\*Server\) [Discovery](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L472>)
+### func \(\*Server\) [Discovery](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L486>)
 
 ```go
 func (e *Server) Discovery() discovery.Discovery
@@ -710,7 +740,7 @@ func (e *Server) Discovery() discovery.Discovery
 Discovery returns the discovery.Discovery injected from the container; all services are registered with it under the server name after Start.
 
 <a name="Server.Err"></a>
-### func \(\*Server\) [Err](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L410>)
+### func \(\*Server\) [Err](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L424>)
 
 ```go
 func (e *Server) Err() <-chan error
@@ -719,7 +749,7 @@ func (e *Server) Err() <-chan error
 Err returns the channel on which listener/serve errors are reported. The channel is buffered and is never closed; errors are dropped once Close begins.
 
 <a name="Server.Hostname"></a>
-### func \(\*Server\) [Hostname](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L460>)
+### func \(\*Server\) [Hostname](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L474>)
 
 ```go
 func (e *Server) Hostname() string
@@ -728,7 +758,7 @@ func (e *Server) Hostname() string
 Hostname is the hostname
 
 <a name="Server.IsReady"></a>
-### func \(\*Server\) [IsReady](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L438>)
+### func \(\*Server\) [IsReady](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L452>)
 
 ```go
 func (e *Server) IsReady() bool
@@ -737,7 +767,7 @@ func (e *Server) IsReady() bool
 IsReady returns true when every registered service reports IsReady.
 
 <a name="Server.ListenURLs"></a>
-### func \(\*Server\) [ListenURLs](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L455>)
+### func \(\*Server\) [ListenURLs](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L469>)
 
 ```go
 func (e *Server) ListenURLs() []string
@@ -746,7 +776,7 @@ func (e *Server) ListenURLs() []string
 ListenURLs returns the configured Config.ListenURLs \(not the resolved listener addresses\).
 
 <a name="Server.LocalIP"></a>
-### func \(\*Server\) [LocalIP](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L466>)
+### func \(\*Server\) [LocalIP](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L480>)
 
 ```go
 func (e *Server) LocalIP() string
@@ -755,7 +785,7 @@ func (e *Server) LocalIP() string
 LocalIP returns the local IPv4 address detected at startup, or 127.0.0.1 when it could not be determined.
 
 <a name="Server.Name"></a>
-### func \(\*Server\) [Name](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L413>)
+### func \(\*Server\) [Name](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L427>)
 
 ```go
 func (e *Server) Name() string
@@ -764,7 +794,7 @@ func (e *Server) Name() string
 Name returns server name
 
 <a name="Server.Service"></a>
-### func \(\*Server\) [Service](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L433>)
+### func \(\*Server\) [Service](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L447>)
 
 ```go
 func (e *Server) Service(name string) Service
@@ -773,7 +803,7 @@ func (e *Server) Service(name string) Service
 Service returns the registered service with the given name, or nil.
 
 <a name="Server.StartedAt"></a>
-### func \(\*Server\) [StartedAt](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L449>)
+### func \(\*Server\) [StartedAt](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L463>)
 
 ```go
 func (e *Server) StartedAt() time.Time
@@ -782,7 +812,7 @@ func (e *Server) StartedAt() time.Time
 StartedAt returns Time when the server has started
 
 <a name="Service"></a>
-## type [Service](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L35-L43>)
+## type [Service](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L36-L44>)
 
 Service is a named sub\-service hosted by a Server. Services are created by a ServiceFactory and registered with GServer.AddService; a Service may additionally implement RouteRegistrator, GRPCRegistrator or StartSubcriber.
 
@@ -799,7 +829,7 @@ type Service interface {
 ```
 
 <a name="ServiceFactory"></a>
-## type [ServiceFactory](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L30>)
+## type [ServiceFactory](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L31>)
 
 ServiceFactory builds a Service for the given server. The returned value is passed to dig.Container.Invoke, so it must be a function whose parameters are resolved from the container; the function itself should call GServer.AddService.
 
@@ -808,7 +838,7 @@ type ServiceFactory func(GServer) any
 ```
 
 <a name="StartSubcriber"></a>
-## type [StartSubcriber](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L47-L51>)
+## type [StartSubcriber](<https://github.com/effective-security/porto/blob/main/gserver/server.go#L48-L52>)
 
 StartSubcriber is an optional interface a Service can implement to be notified once the server has started.
 
@@ -821,7 +851,7 @@ type StartSubcriber interface {
 ```
 
 <a name="SwaggerCfg"></a>
-## type [SwaggerCfg](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L217-L223>)
+## type [SwaggerCfg](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L216-L222>)
 
 SwaggerCfg specifies the configuration for Swagger. It is not used by gserver itself and is provided for services that serve Swagger files.
 
@@ -836,7 +866,7 @@ type SwaggerCfg struct {
 ```
 
 <a name="TLSInfo"></a>
-## type [TLSInfo](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L178-L213>)
+## type [TLSInfo](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L177-L212>)
 
 TLSInfo is the server TLS configuration. Cert and key files are watched and reloaded by pkg/transport; CRLFile and OCSPFile are currently not used.
 
@@ -880,7 +910,7 @@ type TLSInfo struct {
 ```
 
 <a name="TLSInfo.Empty"></a>
-### func \(\*TLSInfo\) [Empty](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L321>)
+### func \(\*TLSInfo\) [Empty](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L352>)
 
 ```go
 func (info *TLSInfo) Empty() bool
@@ -889,7 +919,7 @@ func (info *TLSInfo) Empty() bool
 Empty returns true if the receiver is nil or either CertFile or KeyFile is unset.
 
 <a name="TLSInfo.GetClientCertAuth"></a>
-### func \(\*TLSInfo\) [GetClientCertAuth](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L326>)
+### func \(\*TLSInfo\) [GetClientCertAuth](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L357>)
 
 ```go
 func (info *TLSInfo) GetClientCertAuth() bool
@@ -898,7 +928,7 @@ func (info *TLSInfo) GetClientCertAuth() bool
 GetClientCertAuth returns true when ClientCertAuth is set and true.
 
 <a name="TLSInfo.String"></a>
-### func \(\*TLSInfo\) [String](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L344>)
+### func \(\*TLSInfo\) [String](<https://github.com/effective-security/porto/blob/main/gserver/config.go#L375>)
 
 ```go
 func (info *TLSInfo) String() string
@@ -907,7 +937,7 @@ func (info *TLSInfo) String() string
 String returns a loggable summary of the TLS file locations; safe on a nil receiver.
 
 <a name="Validator"></a>
-## type [Validator](<https://github.com/effective-security/porto/blob/main/gserver/serve.go#L792-L795>)
+## type [Validator](<https://github.com/effective-security/porto/blob/main/gserver/serve.go#L850-L853>)
 
 Validator is implemented by request messages that can validate themselves; NewRequestValidationUnaryInterceptor calls it before the handler.
 

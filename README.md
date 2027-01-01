@@ -39,6 +39,7 @@ go get github.com/effective-security/porto@latest
 | `pkg/rpcclient`                             | gRPC client builder: TLS bundle, per-RPC Bearer/DPoP tokens, keepalive, message limits, optional blocking dial.                                                                 |
 | `pkg/redisclient`                           | Prefixed go-redis wrapper with JSON values, bounded collections, a distributed lock and a per-window rate limiter.                                                              |
 | `pkg/cache`                                 | `Provider` cache abstraction (TTL, set-if-absent, get-and-delete, keys, pub/sub) with in-memory, Redis and prefixing-proxy backends.                                                                           |
+| `pkg/internal/redisurl`                     | Internal: parses the Redis address for `pkg/cache` and `pkg/redisclient`, with errors that repeat nothing of it. |
 | `pkg/revocation`                            | JWT revocation list over `cache.Provider`: `Validate` and `Revoke` for `jwt.Revocation`.                                                                                        |
 | `pkg/location`                              | Client location (city, region, country) from an IP: `Provider` interface, ipwho.is lookup and an LRU cache shared per IPv4 /24 or IPv6 /48 network.                             |
 | `pkg/tasks`                                 | In-process cron-like scheduler: run functions every N units, daily at hh:mm, or weekly, with overlap protection.                                                                |
@@ -436,6 +437,11 @@ defer reloader.Close()
 client := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}
 ```
 
+The files are read with `os.ReadFile`. To refuse a pipe, a device or a file that
+is too long as it is opened, at each reload too, pass a reader of your own:
+`tlsconfig.WithFileReader(read)`, `transport.TLSInfo.FileReader`, or
+`WithTLSFileReader(read)` of `gserver`, `cache`, `redisclient` and `retriable`.
+
 ### Application bootstrap
 
 ```yaml
@@ -462,6 +468,23 @@ if err != nil {
 }
 if mc != nil {
 	defer mc.Close()
+}
+```
+
+A dry run checks the configuration with the code of the start, and opens,
+starts and registers nothing. Pass the options that the start gets:
+
+```go
+if flags.DryRun {
+	if err := appinit.CheckMetrics(&cfg.Metrics); err != nil {
+		return err
+	}
+	if cfg.Redis != nil {
+		if err := cache.CheckRedis(*cfg.Redis); err != nil {
+			return err
+		}
+	}
+	return gserver.Check(cfg.Server, jwtParser)
 }
 ```
 

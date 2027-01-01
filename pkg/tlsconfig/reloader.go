@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"os"
 	"path"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,6 +46,7 @@ type KeypairReloader struct {
 	inProgress     bool
 	reloadDone     chan struct{}
 	stopChan       chan<- struct{}
+	opts           []Option
 	closed         bool
 	handlers       []OnReloadFunc
 }
@@ -52,8 +54,9 @@ type KeypairReloader struct {
 // NewKeypairReloader loads the pair once (returning an error on failure) and
 // starts a goroutine that polls the files every checkInterval. label is used
 // in logs and defaults to the certificate file's base name. The initial load
-// includes a fixed 100ms delay. The caller must call Close.
-func NewKeypairReloader(label, certPath, keyPath string, checkInterval time.Duration) (*KeypairReloader, error) {
+// includes a fixed 100ms delay. WithFileReader replaces os.ReadFile for the
+// first load and each reload. The caller must call Close.
+func NewKeypairReloader(label, certPath, keyPath string, checkInterval time.Duration, opts ...Option) (*KeypairReloader, error) {
 	if label == "" {
 		label = path.Base(certPath)
 	}
@@ -63,6 +66,8 @@ func NewKeypairReloader(label, certPath, keyPath string, checkInterval time.Dura
 		certPath: certPath,
 		keyPath:  keyPath,
 		stopChan: make(chan struct{}),
+		// a copy: the caller can use its slice again
+		opts: slices.Clone(opts),
 	}
 
 	logger.KV(xlog.TRACE, "label", label, "status", "started")
@@ -177,7 +182,7 @@ func (k *KeypairReloader) Reload() error {
 		// stat before reading: a write that lands during the load then leaves
 		// a newer mtime on disk, and the next poll reloads it
 		certFileInfo, keyFileInfo = k.statFiles()
-		newCert, err = LoadX509KeyPairWithOCSP(k.certPath, k.keyPath)
+		newCert, err = LoadX509KeyPairWithOCSP(k.certPath, k.keyPath, k.opts...)
 		if err == nil {
 			err = validateCertificate(newCert)
 		}

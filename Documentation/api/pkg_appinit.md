@@ -36,11 +36,14 @@ if mc != nil {
 }
 ```
 
+A dry run calls CheckMetrics in place of Metrics: it refuses the same providers and opens, starts and registers nothing.
+
 Metrics and Logs mutate process\-global state \(xlog formatter, the global metrics sink, the default Prometheus registry\) and are meant to be called once per process. Metrics also registers an xlog error hook that counts logged errors in metricskey.HealthLogErrors. Prometheus binds synchronously, returns bind errors to the caller, and uses bounded HTTP read deadlines. Closing the metrics closer stops its endpoint, the runtime stats collector and the CloudWatch publisher, after the publisher's final publish.
 
 ## Index
 
 - [func CPUProfiler\(file string\) \(io.Closer, error\)](<#CPUProfiler>)
+- [func CheckMetrics\(cfg \*config.Metrics\) error](<#CheckMetrics>)
 - [func Logs\(flags \*LogConfig, serviceName string\) \(io.Closer, error\)](<#Logs>)
 - [func Metrics\(cfg \*config.Metrics, svcName, clusterName string, version string, commitNumber int, describe \[\]\*metrics.Describe\) \(closer io.Closer, err error\)](<#Metrics>)
 - [type Flags](<#Flags>)
@@ -56,6 +59,15 @@ func CPUProfiler(file string) (io.Closer, error)
 
 CPUProfiler starts the process CPU profile written to file and returns a closer that stops it and closes the file. It returns a nil closer and nil error when file is empty or "/dev/null". It returns an error when the file cannot be created or a CPU profile is already running in the process; a profile started by an earlier CPUProfiler call is detected before file is created, one started otherwise after, and the created file is then removed; concurrent calls fail as already running until the removal completes.
 
+<a name="CheckMetrics"></a>
+## func [CheckMetrics](<https://github.com/effective-security/porto/blob/main/pkg/appinit/metrics.go#L221>)
+
+```go
+func CheckMetrics(cfg *config.Metrics) error
+```
+
+CheckMetrics reports whether Metrics would refuse the providers of cfg, with the error of Metrics, for a dry run of a service: one that is unknown, is named twice or has no config section. It opens no address and registers nothing, so it does not tell whether Prometheus.Addr is free or whether a sink already runs in the process. Like Metrics it accepts a nil or disabled cfg and one without a provider.
+
 <a name="Logs"></a>
 ## func [Logs](<https://github.com/effective-security/porto/blob/main/pkg/appinit/init.go#L60>)
 
@@ -66,13 +78,13 @@ func Logs(flags *LogConfig, serviceName string) (io.Closer, error)
 Logs configures the process\-global xlog formatter from flags and logs a "service\_starting" line with os.Args. When LogDir is set, log rotation is initialized under LogDir/\<serviceName\>.log and the returned closer must be closed at shutdown; otherwise the closer is nil. LogDir "/dev/null" discards all output.
 
 <a name="Metrics"></a>
-## func [Metrics](<https://github.com/effective-security/porto/blob/main/pkg/appinit/metrics.go#L44>)
+## func [Metrics](<https://github.com/effective-security/porto/blob/main/pkg/appinit/metrics.go#L50>)
 
 ```go
 func Metrics(cfg *config.Metrics, svcName, clusterName string, version string, commitNumber int, describe []*metrics.Describe) (closer io.Closer, err error)
 ```
 
-Metrics initializes the global metrics pipeline from cfg. Provider is a comma\-separated list of "prometheus", "cloudwatch" and "inmem"; an empty provider or Disabled=true is a no\-op returning \(nil, nil\). Prometheus registers with the default registry and, when Prometheus.Addr is set, binds synchronously and serves promhttp with bounded HTTP read deadlines and, with Prometheus.Timeouts.Handler set, a scrape timeout. Bind errors are returned; unexpected serve errors are logged. The returned closer stops the HTTP endpoint, including active connections. CloudWatch starts a publishing goroutine; the returned closer stops it and waits for its final publish. With a Prometheus or CloudWatch sink, EnableRuntimeMetrics starts a runtime stats collector; the returned closer signals it to stop. GlobalTags accepts "service", "cluster\_id" and "node" \(from $NODE\_NAME\). describe lists the caller's metric descriptors, merged with metricskey.Metrics for Prometheus help text. It returns an error if a sink is already initialized or a provider is unknown.
+Metrics initializes the global metrics pipeline from cfg. Provider is a comma\-separated list of "prometheus", "cloudwatch" and "inmem"; an empty provider or Disabled=true is a no\-op returning \(nil, nil\). Prometheus registers with the default registry and, when Prometheus.Addr is set, binds synchronously and serves promhttp with bounded HTTP read deadlines and, with Prometheus.Timeouts.Handler set, a scrape timeout. Bind errors are returned; unexpected serve errors are logged. The returned closer stops the HTTP endpoint, including active connections. CloudWatch starts a publishing goroutine; the returned closer stops it and waits for its final publish. With a Prometheus or CloudWatch sink, EnableRuntimeMetrics starts a runtime stats collector; the returned closer signals it to stop. GlobalTags accepts "service", "cluster\_id" and "node" \(from $NODE\_NAME\). describe lists the caller's metric descriptors, merged with metricskey.Metrics for Prometheus help text. It returns an error if a sink is already initialized or for a provider that CheckMetrics refuses.
 
 <a name="Flags"></a>
 ## type [Flags](<https://github.com/effective-security/porto/blob/main/pkg/appinit/init.go#L32-L49>)

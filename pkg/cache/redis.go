@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +12,8 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/effective-security/porto/pkg/internal/redisurl"
+	"github.com/effective-security/porto/pkg/tlsconfig"
 	"github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/maintnotifications"
 )
@@ -20,6 +21,22 @@ import (
 // subscribeTimeout bounds the wait for the server's subscription
 // confirmation in Subscribe when ctx has no earlier deadline.
 const subscribeTimeout = 10 * time.Second
+
+// RedisOption customizes NewRedisProvider.
+type RedisOption func(*redisOptions)
+
+type redisOptions struct {
+	// tlsFileReader reads the files of ClientTLS; nil is os.ReadFile
+	tlsFileReader tlsconfig.FileReader
+}
+
+// WithTLSFileReader reads the files of RedisConfig.ClientTLS with reader in
+// place of os.ReadFile; see tlsconfig.WithFileReader.
+func WithTLSFileReader(reader tlsconfig.FileReader) RedisOption {
+	return func(o *redisOptions) {
+		o.tlsFileReader = reader
+	}
+}
 
 type redisProv struct {
 	ns     namespace
@@ -40,35 +57,16 @@ type redisProv struct {
 }
 
 // NewRedisProvider returns a Provider backed by Redis. cfg.Server is parsed
-// with redis.ParseURL, and a malformed URL is reported without the URL,
-// which may embed a password; cfg.ClientTLS files (if set) configure TLS and
-// cfg.Password overrides the URL credentials. An empty prefix becomes "/";
-// a zero cfg.TTL becomes 1h. Maintenance notifications are disabled.
-// The connection is established lazily, so a bad address only fails later.
-func NewRedisProvider(cfg RedisConfig, prefix string) (Provider, error) {
-	options, err := redis.ParseURL(cfg.Server)
+// with redis.ParseURL, and the error for an address that is refused repeats
+// nothing of it, since it may embed a password; cfg.ClientTLS files (if set)
+// configure TLS and cfg.Password overrides the URL credentials. An empty
+// prefix becomes "/"; a zero cfg.TTL becomes 1h. Maintenance notifications
+// are disabled. The connection is established lazily, so an address where no
+// Redis listens only fails later. CheckRedis checks cfg alone.
+func NewRedisProvider(cfg RedisConfig, prefix string, opts ...RedisOption) (Provider, error) {
+	options, err := clientOptions(cfg, opts)
 	if err != nil {
-		var uerr *url.Error
-		if errors.As(err, &uerr) {
-			// url.Error repeats the URL
-			err = uerr.Err
-		}
-		return nil, errors.WithMessage(err, "invalid redis address")
-	}
-
-	if cfg.ClientTLS != nil {
-		options.TLSConfig, err = cfg.ClientTLS.Config()
-		if err != nil {
-			return nil, errors.WithMessage(err, "client_tls")
-		}
-	}
-	if cfg.Password != "" {
-		options.Username = cfg.User
-		options.Password = cfg.Password
-	}
-
-	options.MaintNotificationsConfig = &maintnotifications.Config{
-		Mode: maintnotifications.ModeDisabled,
+		return nil, err
 	}
 
 	if cfg.TTL == 0 {
@@ -87,6 +85,44 @@ func NewRedisProvider(cfg RedisConfig, prefix string) (Provider, error) {
 	prov.once = redis.NewClient(options)
 
 	return prov, nil
+}
+
+// CheckRedis reports whether NewRedisProvider would refuse cfg, with the same
+// error, for a dry run of a service: the address with the options of its URL,
+// and the files and the version of cfg.ClientTLS. It builds no client, which
+// with min_idle_conns connects as soon as it is built, so it does not tell
+// whether a Redis is there. Pass the options of NewRedisProvider.
+func CheckRedis(cfg RedisConfig, opts ...RedisOption) error {
+	_, err := clientOptions(cfg, opts)
+	return err
+}
+
+// clientOptions returns the options of the client for cfg.
+func clientOptions(cfg RedisConfig, opts []RedisOption) (*redis.Options, error) {
+	var ro redisOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&ro)
+		}
+	}
+	options, err := redisurl.Parse(cfg.Server)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ClientTLS != nil {
+		options.TLSConfig, err = cfg.ClientTLS.Config(tlsconfig.WithFileReader(ro.tlsFileReader))
+		if err != nil {
+			return nil, errors.WithMessage(err, "client_tls")
+		}
+	}
+	if cfg.Password != "" {
+		options.Username = cfg.User
+		options.Password = cfg.Password
+	}
+	options.MaintNotificationsConfig = &maintnotifications.Config{
+		Mode: maintnotifications.ModeDisabled,
+	}
+	return options, nil
 }
 
 // Close closes every live subscription, then the client. A pending

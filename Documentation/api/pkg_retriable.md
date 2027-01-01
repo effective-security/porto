@@ -109,6 +109,7 @@ Concurrency: the With\*/Add\*/Set\* methods are synchronized, and a request uses
   - [func WithName\(name string\) ClientOption](<#WithName>)
   - [func WithPolicy\(policy Policy\) ClientOption](<#WithPolicy>)
   - [func WithTLS\(tlsConfig \*tls.Config\) ClientOption](<#WithTLS>)
+  - [func WithTLSFileReader\(reader tlsconfig.FileReader\) ClientOption](<#WithTLSFileReader>)
   - [func WithTimeout\(timeout time.Duration\) ClientOption](<#WithTimeout>)
   - [func WithTransport\(transport http.RoundTripper\) ClientOption](<#WithTransport>)
   - [func WithUserAgent\(name string\) ClientOption](<#WithUserAgent>)
@@ -232,7 +233,7 @@ func HostFolderName(host string) string
 HostFolderName returns the storage sub\-folder name derived from a host URL: the host\[:port\] part with ":" replaced by "\_", e.g. "https://foo.bar:3444" \-\> "foo.bar\_3444".
 
 <a name="PropagateHeadersFromRequest"></a>
-## func [PropagateHeadersFromRequest](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1509>)
+## func [PropagateHeadersFromRequest](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1524>)
 
 ```go
 func PropagateHeadersFromRequest(ctx context.Context, r *http.Request, headers ...string) context.Context
@@ -241,7 +242,7 @@ func PropagateHeadersFromRequest(ctx context.Context, r *http.Request, headers .
 PropagateHeadersFromRequest returns a context carrying the named headers that are present in the incoming request r, so that a Client used with that context forwards them on its outgoing requests \(see WithHeaders\). A nil ctx is treated as context.Background\(\).
 
 <a name="WithHeaders"></a>
-## func [WithHeaders](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1534>)
+## func [WithHeaders](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1549>)
 
 ```go
 func WithHeaders(ctx context.Context, headers map[string]string) context.Context
@@ -311,7 +312,7 @@ type BeforeSendRequest func(r *http.Request) *http.Request
 ```
 
 <a name="Client"></a>
-## type [Client](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L359-L393>)
+## type [Client](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L369-L406>)
 
 Client is an HTTP client with retries, JSON marshalling, header propagation and token\-based authorization on top of \*http.Client. Create it with New, Default, LoadClient or a Factory.
 
@@ -330,7 +331,7 @@ type Client struct {
 ```
 
 <a name="Default"></a>
-### func [Default](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L402>)
+### func [Default](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L415>)
 
 ```go
 func Default(host string) (*Client, error)
@@ -348,7 +349,7 @@ func LoadClient(file string) (*Client, error)
 LoadClient reads a single YAML ClientConfig from file \(with \~ and $VAR expansion of all paths\) and returns a Client built with New.
 
 <a name="New"></a>
-### func [New](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L417>)
+### func [New](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L430>)
 
 ```go
 func New(cfg ClientConfig, opts ...ClientOption) (*Client, error)
@@ -366,7 +367,7 @@ func NewForHost(cfg, host string) (*Client, error)
 NewForHost loads a Factory from the cfg file and returns its client for host. When the config file cannot be loaded, a Default client for host is returned instead; only a failure to build the configured client is an error.
 
 <a name="Client.AddHeader"></a>
-### func \(\*Client\) [AddHeader](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L504>)
+### func \(\*Client\) [AddHeader](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L519>)
 
 ```go
 func (c *Client) AddHeader(header, value string) *Client
@@ -375,7 +376,7 @@ func (c *Client) AddHeader(header, value string) *Client
 AddHeader adds a header that is sent with every request, replacing any previous value for the same name.
 
 <a name="Client.CurrentHost"></a>
-### func \(\*Client\) [CurrentHost](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L481>)
+### func \(\*Client\) [CurrentHost](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L496>)
 
 ```go
 func (c *Client) CurrentHost() string
@@ -384,7 +385,7 @@ func (c *Client) CurrentHost() string
 CurrentHost returns the configured host \(scheme://host\[:port\]\).
 
 <a name="Client.DecodeResponse"></a>
-### func \(\*Client\) [DecodeResponse](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1301>)
+### func \(\*Client\) [DecodeResponse](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1316>)
 
 ```go
 func (c *Client) DecodeResponse(resp *http.Response, body any) (http.Header, int, error)
@@ -402,7 +403,7 @@ func (c *Client) Delete(ctx context.Context, path string, body any) (http.Header
 Delete makes an HTTP DELETE to the configured host \(see Request\) and decodes the response into body \(io.Writer or JSON target\). Statuses \>= 300 are returned as an error, with retries applied per the client Policy. path should be an absolute URI path, i.e. /foo/bar/baz
 
 <a name="Client.Do"></a>
-### func \(\*Client\) [Do](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1137>)
+### func \(\*Client\) [Do](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1152>)
 
 ```go
 func (c *Client) Do(r *http.Request) (*http.Response, error)
@@ -420,7 +421,7 @@ func (c *Client) Get(ctx context.Context, path string, body any) (http.Header, i
 Get makes an HTTP GET to the configured host \(see Request\) and decodes the response into body \(io.Writer or JSON target\). Statuses \>= 300 are returned as an error, with retries applied per the client Policy. path should be an absolute URI path, i.e. /foo/bar/baz
 
 <a name="Client.GetNonceProvider"></a>
-### func \(\*Client\) [GetNonceProvider](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L724>)
+### func \(\*Client\) [GetNonceProvider](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L739>)
 
 ```go
 func (c *Client) GetNonceProvider() NonceProvider
@@ -429,7 +430,7 @@ func (c *Client) GetNonceProvider() NonceProvider
 GetNonceProvider returns the current nonce provider, or nil.
 
 <a name="Client.HTTPClient"></a>
-### func \(\*Client\) [HTTPClient](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L468>)
+### func \(\*Client\) [HTTPClient](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L483>)
 
 ```go
 func (c *Client) HTTPClient() *http.Client
@@ -476,7 +477,7 @@ func (c *Client) Put(ctx context.Context, path string, requestBody any, response
 Put makes an HTTP PUT to the configured host \(see Request\). requestBody is sent as\-is for io.Reader, \[\]byte and string, otherwise JSON encoded; the response is decoded into responseBody and statuses \>= 300 are returned as an error, with retries applied per the client Policy. path should be an absolute URI path, i.e. /foo/bar/baz
 
 <a name="Client.Request"></a>
-### func \(\*Client\) [Request](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L810>)
+### func \(\*Client\) [Request](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L825>)
 
 ```go
 func (c *Client) Request(ctx context.Context, method string, host string, path string, requestBody any, responseBody any) (http.Header, int, error)
@@ -487,7 +488,7 @@ Request sends a request to the specified host and decodes the response into resp
 host should include all the protocol/host/port preamble, e.g. https://foo.bar:3444 path should be an absolute URI path, i.e. /foo/bar/baz requestBody can be io.Reader, \[\]byte, string, or an object to be JSON encoded responseBody can be io.Writer, or a struct to decode JSON into.
 
 <a name="Client.RequestURL"></a>
-### func \(\*Client\) [RequestURL](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L775>)
+### func \(\*Client\) [RequestURL](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L790>)
 
 ```go
 func (c *Client) RequestURL(ctx context.Context, method, rawURL string, requestBody any, responseBody any) (http.Header, int, error)
@@ -505,7 +506,7 @@ func (c *Client) SetAuthorization() error
 SetAuthorization adds the Authorization header from Config.AuthToken, loading it from Storage when not yet set. For DPoP tokens the private key named by the token's dpop\_jkt is loaded from Storage and every request is signed. It is a no\-op for hosts that are not https:// or unixs://, and an error when the token is missing or expired.
 
 <a name="Client.SetNonceProvider"></a>
-### func \(\*Client\) [SetNonceProvider](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L717>)
+### func \(\*Client\) [SetNonceProvider](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L732>)
 
 ```go
 func (c *Client) SetNonceProvider(provider NonceProvider)
@@ -514,7 +515,7 @@ func (c *Client) SetNonceProvider(provider NonceProvider)
 SetNonceProvider replaces the nonce provider. When set, Request feeds every response's headers to it via SetFromHeader.
 
 <a name="Client.Storage"></a>
-### func \(\*Client\) [Storage](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L474>)
+### func \(\*Client\) [Storage](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L489>)
 
 ```go
 func (c *Client) Storage() *Storage
@@ -523,7 +524,7 @@ func (c *Client) Storage() *Storage
 Storage returns the token/key storage of the client's Config, creating it from Config.StorageFolder on first use.
 
 <a name="Client.WithBeforeSendRequest"></a>
-### func \(\*Client\) [WithBeforeSendRequest](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L549>)
+### func \(\*Client\) [WithBeforeSendRequest](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L564>)
 
 ```go
 func (c *Client) WithBeforeSendRequest(hook BeforeSendRequest) *Client
@@ -532,7 +533,7 @@ func (c *Client) WithBeforeSendRequest(hook BeforeSendRequest) *Client
 WithBeforeSendRequest installs a hook that is invoked once per request \(before retries\) to modify or replace the outgoing request.
 
 <a name="Client.WithCallerIdentity"></a>
-### func \(\*Client\) [WithCallerIdentity](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L559>)
+### func \(\*Client\) [WithCallerIdentity](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L574>)
 
 ```go
 func (c *Client) WithCallerIdentity(ci credentials.CallerIdentity) *Client
@@ -541,7 +542,7 @@ func (c *Client) WithCallerIdentity(ci credentials.CallerIdentity) *Client
 WithCallerIdentity installs a token provider. Before each request the client calls GetCallerIdentity when it has no token or the cached token has expired, and sets the Authorization header from the result.
 
 <a name="Client.WithDNSServer"></a>
-### func \(\*Client\) [WithDNSServer](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L691>)
+### func \(\*Client\) [WithDNSServer](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L706>)
 
 ```go
 func (c *Client) WithDNSServer(dns string) *Client
@@ -550,7 +551,7 @@ func (c *Client) WithDNSServer(dns string) *Client
 WithDNSServer makes the transport resolve names through the given DNS server, which must be specified in \<host\>:\<port\> format. Like WithTLS, it installs a clone of the current \*http.Transport \(of http.DefaultTransport when none is set\) with DialContext replaced, and records an error returned by New and every request when the transport is another http.RoundTripper.
 
 <a name="Client.WithHeaders"></a>
-### func \(\*Client\) [WithHeaders](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L488>)
+### func \(\*Client\) [WithHeaders](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L503>)
 
 ```go
 func (c *Client) WithHeaders(headers map[string]string) *Client
@@ -559,7 +560,7 @@ func (c *Client) WithHeaders(headers map[string]string) *Client
 WithHeaders adds headers that are sent with every request.
 
 <a name="Client.WithHost"></a>
-### func \(\*Client\) [WithHost](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L540>)
+### func \(\*Client\) [WithHost](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L555>)
 
 ```go
 func (c *Client) WithHost(host string) *Client
@@ -568,7 +569,7 @@ func (c *Client) WithHost(host string) *Client
 WithHost sets the host \(scheme://host\[:port\]\) used by the Head/Get/Post/Put/Delete helpers.
 
 <a name="Client.WithName"></a>
-### func \(\*Client\) [WithName](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L517>)
+### func \(\*Client\) [WithName](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L532>)
 
 ```go
 func (c *Client) WithName(name string) *Client
@@ -577,7 +578,7 @@ func (c *Client) WithName(name string) *Client
 WithName modifies client's name for logging purposes.
 
 <a name="Client.WithNonce"></a>
-### func \(\*Client\) [WithNonce](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L734>)
+### func \(\*Client\) [WithNonce](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L749>)
 
 ```go
 func (c *Client) WithNonce(path, headerName string)
@@ -586,7 +587,7 @@ func (c *Client) WithNonce(path, headerName string)
 WithNonce installs the default nonce provider \(see NewNonceProvider\) that fetches nonces with HEAD requests to path on the configured host and reads them from the headerName response header. A leading CurrentHost\(\) prefix in path is stripped.
 
 <a name="Client.WithPolicy"></a>
-### func \(\*Client\) [WithPolicy](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L525>)
+### func \(\*Client\) [WithPolicy](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L540>)
 
 ```go
 func (c *Client) WithPolicy(policy Policy) *Client
@@ -604,7 +605,7 @@ func (c *Client) WithStorage(storage *Storage) *Client
 WithStorage replaces the token/key storage used by SetAuthorization.
 
 <a name="Client.WithTLS"></a>
-### func \(\*Client\) [WithTLS](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L579>)
+### func \(\*Client\) [WithTLS](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L594>)
 
 ```go
 func (c *Client) WithTLS(tlsConfig *tls.Config) *Client
@@ -613,7 +614,7 @@ func (c *Client) WithTLS(tlsConfig *tls.Config) *Client
 WithTLS sets the TLS configuration of the transport. It installs a clone of the current \*http.Transport with TLSClientConfig replaced, so a transport supplied with WithTransport \(or http.DefaultTransport\) is never modified; when no transport is set, the clone is made from http.DefaultTransport with 100 max \(idle\) connections per host. When the transport is another http.RoundTripper, the configuration cannot be applied: New returns an error, and every request fails with that error until WithTransport replaces the transport.
 
 <a name="Client.WithTimeout"></a>
-### func \(\*Client\) [WithTimeout](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L658>)
+### func \(\*Client\) [WithTimeout](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L673>)
 
 ```go
 func (c *Client) WithTimeout(timeout time.Duration) *Client
@@ -622,7 +623,7 @@ func (c *Client) WithTimeout(timeout time.Duration) *Client
 WithTimeout sets Policy.RequestTimeout, the per\-call timeout applied by Request and the Get/Post/Put/Delete/Head helpers \(not by Do\).
 
 <a name="Client.WithTransport"></a>
-### func \(\*Client\) [WithTransport](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L643>)
+### func \(\*Client\) [WithTransport](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L658>)
 
 ```go
 func (c *Client) WithTransport(transport http.RoundTripper) *Client
@@ -631,7 +632,7 @@ func (c *Client) WithTransport(transport http.RoundTripper) *Client
 WithTransport replaces the HTTP transport, including any TLS or DNS setting made before, and clears an error left by WithTLS or WithDNSServer. Call it before WithTLS or WithDNSServer, which install modified copies of an \*http.Transport. The idle connections of a transport that WithTLS or WithDNSServer created are closed; the caller's transport is left as is. In New, ClientConfig.TLS is applied after the options, so a transport set by a WithTransport option is replaced by a clone with that TLS configuration unless a later WithTLS option sets one \(see New\). A nil transport, including a nil \*http.Transport, selects http.DefaultTransport.
 
 <a name="Client.WithUserAgent"></a>
-### func \(\*Client\) [WithUserAgent](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L672>)
+### func \(\*Client\) [WithUserAgent](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L687>)
 
 ```go
 func (c *Client) WithUserAgent(name string) *Client
@@ -717,7 +718,7 @@ type ClientOption interface {
 ```
 
 <a name="WithBeforeSendRequest"></a>
-### func [WithBeforeSendRequest](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L334>)
+### func [WithBeforeSendRequest](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L344>)
 
 ```go
 func WithBeforeSendRequest(hook BeforeSendRequest) ClientOption
@@ -726,7 +727,7 @@ func WithBeforeSendRequest(hook BeforeSendRequest) ClientOption
 WithBeforeSendRequest is a ClientOption that installs a hook to modify the request before it's sent.
 
 <a name="WithCallerIdentity"></a>
-### func [WithCallerIdentity](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L350>)
+### func [WithCallerIdentity](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L360>)
 
 ```go
 func WithCallerIdentity(ci credentials.CallerIdentity) ClientOption
@@ -811,6 +812,15 @@ retriable.New(cfg, retriable.WithTLS(t))
 
 This option cannot be provided for constructors which produce result objects.
 
+<a name="WithTLSFileReader"></a>
+### func [WithTLSFileReader](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L336>)
+
+```go
+func WithTLSFileReader(reader tlsconfig.FileReader) ClientOption
+```
+
+WithTLSFileReader is a ClientOption that reads the files of ClientConfig.TLS with reader in place of os.ReadFile; see tlsconfig.WithFileReader. Only New takes options: a client of a Factory, LoadClient or Default reads the files with os.ReadFile.
+
 <a name="WithTimeout"></a>
 ### func [WithTimeout](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L297>)
 
@@ -842,7 +852,7 @@ retriable.New(cfg, retriable.WithTransport(t))
 This option cannot be provided for constructors which produce result objects.
 
 <a name="WithUserAgent"></a>
-### func [WithUserAgent](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L342>)
+### func [WithUserAgent](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L352>)
 
 ```go
 func WithUserAgent(name string) ClientOption
@@ -1130,7 +1140,7 @@ type Policy struct {
 ```
 
 <a name="DefaultPolicy"></a>
-### func [DefaultPolicy](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L751>)
+### func [DefaultPolicy](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L766>)
 
 ```go
 func DefaultPolicy() Policy
@@ -1139,7 +1149,7 @@ func DefaultPolicy() Policy
 DefaultPolicy returns the policy used by New: TotalRetryLimit is 5; connection errors are retried up to 4 times with a 2s wait \(DefaultShouldRetryFactory\(3, ...\) allows retries while the retry count is \<= 3\); 502 and 503 up to 5 times with a 1s wait; 429 up to 3 times, waiting for the Retry\-After of the response, or 1s without one, and not at all when Retry\-After asks for more than 30s \(see RetryAfterShouldRetryFactory\). There is no RequestTimeout, and DefaultNonRetriableErrors are never retried.
 
 <a name="Policy.ShouldRetry"></a>
-### func \(\*Policy\) [ShouldRetry](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1417>)
+### func \(\*Policy\) [ShouldRetry](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1432>)
 
 ```go
 func (p *Policy) ShouldRetry(r *http.Request, resp *http.Response, err error, retries int) (bool, time.Duration, string)
@@ -1271,7 +1281,7 @@ type ShouldRetry func(r *http.Request, resp *http.Response, err error, retries i
 ```
 
 <a name="DefaultShouldRetryFactory"></a>
-### func [DefaultShouldRetryFactory](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1340>)
+### func [DefaultShouldRetryFactory](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1355>)
 
 ```go
 func DefaultShouldRetryFactory(limit int, wait time.Duration, reason string) ShouldRetry
@@ -1280,7 +1290,7 @@ func DefaultShouldRetryFactory(limit int, wait time.Duration, reason string) Sho
 DefaultShouldRetryFactory returns a ShouldRetry that retries with a fixed wait while the retry count is \<= limit, reporting reason.
 
 <a name="RetryAfterShouldRetryFactory"></a>
-### func [RetryAfterShouldRetryFactory](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1353>)
+### func [RetryAfterShouldRetryFactory](<https://github.com/effective-security/porto/blob/main/pkg/retriable/retriable.go#L1368>)
 
 ```go
 func RetryAfterShouldRetryFactory(limit int, wait, maxWait time.Duration, reason string) ShouldRetry

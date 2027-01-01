@@ -763,6 +763,46 @@ func TestConfig_AllowAnyExactYAML(t *testing.T) {
 	}
 }
 
+// A path of the configuration that does not start with a slash is an error of
+// New. The methods of the Provider panic on it.
+func TestNewInvalidPath(t *testing.T) {
+	t.Parallel()
+
+	tcases := []struct {
+		cfg Config
+		err string
+	}{
+		{
+			cfg: Config{AllowAny: []string{"foo"}},
+			err: `not valid Authz allow_any path: "foo"`,
+		},
+		{
+			cfg: Config{AllowAny: []string{""}},
+			err: `not valid Authz allow_any path: ""`,
+		},
+		{
+			cfg: Config{AllowAnyExact: []string{"foo"}},
+			err: `not valid Authz allow_any_exact path: "foo"`,
+		},
+		{
+			cfg: Config{AllowAnyRole: []string{"foo"}},
+			err: `not valid Authz allow_any_role path: "foo"`,
+		},
+		{
+			cfg: Config{Allow: []string{"foo:bob"}},
+			err: `not valid Authz allow path: "foo"`,
+		},
+	}
+	for _, tc := range tcases {
+		t.Run(tc.err, func(t *testing.T) {
+			t.Parallel()
+			p, err := New(&tc.cfg)
+			require.EqualError(t, err, tc.err)
+			assert.Nil(t, p)
+		})
+	}
+}
+
 func TestConfig_Handler_Denied(t *testing.T) {
 	t.Parallel()
 	delegate := http.HandlerFunc(testHTTPHandler)

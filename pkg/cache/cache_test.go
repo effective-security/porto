@@ -515,7 +515,7 @@ func TestRedisProviderConfigSecrets(t *testing.T) {
 	_, err := cache.NewRedisProvider(cache.RedisConfig{
 		Server: "redis://user:s3cret-pass@127.0.0.1:bad/0",
 	}, "")
-	require.EqualError(t, err, `invalid redis address: invalid port ":bad" after host`)
+	require.EqualError(t, err, "invalid redis address: it is not a valid URL")
 }
 
 // client_tls.min_version reaches the Redis TLS config: TLS 1.3 is the

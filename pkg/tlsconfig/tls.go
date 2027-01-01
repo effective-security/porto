@@ -9,7 +9,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
-	"os"
 	"path"
 	"strings"
 	"time"
@@ -30,25 +29,24 @@ import (
 // files and, if a file named "<certFile without extension>.ocsp" exists, uses
 // its content as the OCSP staple (see X509KeyPairWithOCSP). A missing OCSP
 // file is not an error. The certificate file may contain intermediates after
-// the leaf.
-func LoadX509KeyPairWithOCSP(certFile, keyFile string) (*tls.Certificate, error) {
-	certPEMBlock, err := os.ReadFile(certFile)
+// the leaf. WithFileReader replaces os.ReadFile.
+func LoadX509KeyPairWithOCSP(certFile, keyFile string, opts ...Option) (*tls.Certificate, error) {
+	o := newOptions(opts)
+	certPEMBlock, err := o.readKeypairFile("certificate", certFile)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, err
 	}
-	keyPEMBlock, err := os.ReadFile(keyFile)
+	keyPEMBlock, err := o.readKeypairFile("key", keyFile)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, err
 	}
 
 	ext := path.Ext(certFile)
 	ocspfile := certFile[0:len(certFile)-len(ext)] + ".ocsp"
 
-	ocspBytes, err := os.ReadFile(ocspfile)
-	if err == nil {
-		logger.KV(xlog.TRACE,
-			"ocspfile", ocspfile,
-		)
+	ocspBytes, err := o.readStaple(ocspfile)
+	if err != nil {
+		return nil, err
 	}
 
 	return X509KeyPairWithOCSP(certPEMBlock, keyPEMBlock, ocspBytes)

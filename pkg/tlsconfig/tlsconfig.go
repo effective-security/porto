@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -107,8 +106,9 @@ func IsMLDSACertificate(cert *tls.Certificate) bool {
 // one valid certificate. The returned config has
 // no GetCertificate; pair it with KeypairReloader for rotation. Use
 // SetMinVersion to admit TLS 1.2 clients; an ML-DSA certificate needs TLS 1.3.
-func NewServerTLSFromFiles(certFile, keyFile, rootsFile, caFile string, clientauthType tls.ClientAuthType) (*tls.Config, error) {
-	tlscert, err := LoadX509KeyPairWithOCSP(certFile, keyFile)
+// WithFileReader replaces os.ReadFile for every file.
+func NewServerTLSFromFiles(certFile, keyFile, rootsFile, caFile string, clientauthType tls.ClientAuthType, opts ...Option) (*tls.Config, error) {
+	tlscert, err := LoadX509KeyPairWithOCSP(certFile, keyFile, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func NewServerTLSFromFiles(certFile, keyFile, rootsFile, caFile string, clientau
 
 	if rootsFile != "" {
 		var err error
-		roots, err = loadCertPool(rootsFile)
+		roots, err = loadCertPool(rootsFile, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -132,7 +132,7 @@ func NewServerTLSFromFiles(certFile, keyFile, rootsFile, caFile string, clientau
 		RootCAs:      roots,
 	}
 	if caFile != "" {
-		cfg.ClientCAs, err = loadCertPool(caFile)
+		cfg.ClientCAs, err = loadCertPool(caFile, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -147,12 +147,13 @@ func NewServerTLSFromFiles(certFile, keyFile, rootsFile, caFile string, clientau
 // certificate for mutual TLS. The certificate is loaded once; use
 // NewClientTLSWithReloader for rotation. Use SetMinVersion to reach servers
 // limited to TLS 1.2; an ML-DSA client certificate needs TLS 1.3.
-func NewClientTLSFromFiles(certFile, keyFile, rootsFile string) (*tls.Config, error) {
+// WithFileReader replaces os.ReadFile for every file.
+func NewClientTLSFromFiles(certFile, keyFile, rootsFile string, opts ...Option) (*tls.Config, error) {
 	var roots *x509.CertPool
 
 	if rootsFile != "" {
 		var err error
-		roots, err = loadCertPool(rootsFile)
+		roots, err = loadCertPool(rootsFile, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -167,7 +168,7 @@ func NewClientTLSFromFiles(certFile, keyFile, rootsFile string) (*tls.Config, er
 	}
 
 	if certFile != "" {
-		tlscert, err := LoadX509KeyPairWithOCSP(certFile, keyFile)
+		tlscert, err := LoadX509KeyPairWithOCSP(certFile, keyFile, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -184,8 +185,8 @@ func NewClientTLSFromFiles(certFile, keyFile, rootsFile string) (*tls.Config, er
 	return cfg, nil
 }
 
-func loadCertPool(file string) (*x509.CertPool, error) {
-	data, err := os.ReadFile(file)
+func loadCertPool(file string, opts []Option) (*x509.CertPool, error) {
+	data, err := newOptions(opts).readFile(file)
 	if err != nil {
 		return nil, errors.Wrapf(err, "unable to read CA file %s", file)
 	}
@@ -198,14 +199,15 @@ func loadCertPool(file string) (*x509.CertPool, error) {
 
 // NewClientTLSWithReloader is NewClientTLSFromFiles plus a KeypairReloader
 // wired as GetClientCertificate, polling every checkInterval. certFile and
-// keyFile are required. The caller must Close the returned reloader.
-func NewClientTLSWithReloader(certFile, keyFile, rootsFile string, checkInterval time.Duration) (*tls.Config, *KeypairReloader, error) {
-	tlsCfg, err := NewClientTLSFromFiles(certFile, keyFile, rootsFile)
+// keyFile are required. The opts apply to the reloads too. The caller must
+// Close the returned reloader.
+func NewClientTLSWithReloader(certFile, keyFile, rootsFile string, checkInterval time.Duration, opts ...Option) (*tls.Config, *KeypairReloader, error) {
+	tlsCfg, err := NewClientTLSFromFiles(certFile, keyFile, rootsFile, opts...)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	tlsloader, err := NewKeypairReloader("", certFile, keyFile, checkInterval)
+	tlsloader, err := NewKeypairReloader("", certFile, keyFile, checkInterval, opts...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -219,11 +221,13 @@ func NewClientTLSWithReloader(certFile, keyFile, rootsFile string, checkInterval
 // Reloads close idle connections so new dials use the new pair. The supplied
 // transport is cloned before use. When HTTPUserTransport is nil a clone of
 // http.DefaultTransport with 100 max idle/per-host connections is used.
+// The opts apply to the reloads too.
 // The caller must Close the returned transport to stop the reloader.
 func NewHTTPTransportWithReloader(
 	certFile, keyFile, rootsFile string,
 	checkInterval time.Duration,
-	HTTPUserTransport *http.Transport) (*HTTPTransport, error) {
+	HTTPUserTransport *http.Transport,
+	opts ...Option) (*HTTPTransport, error) {
 
 	transport := HTTPUserTransport
 	if transport == nil {
@@ -236,12 +240,12 @@ func NewHTTPTransportWithReloader(
 		transport.MaxIdleConns = 100
 	}
 
-	tlsCfg, err := NewClientTLSFromFiles(certFile, keyFile, rootsFile)
+	tlsCfg, err := NewClientTLSFromFiles(certFile, keyFile, rootsFile, opts...)
 	if err != nil {
 		return nil, err
 	}
 
-	tlsloader, err := NewKeypairReloader("", certFile, keyFile, checkInterval)
+	tlsloader, err := NewKeypairReloader("", certFile, keyFile, checkInterval, opts...)
 	if err != nil {
 		return nil, err
 	}
