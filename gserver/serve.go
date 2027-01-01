@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/effective-security/porto/gserver/credentials"
+	"github.com/effective-security/porto/pkg/tlsconfig"
 	"github.com/effective-security/porto/pkg/transport"
 	"github.com/effective-security/porto/restserver"
 	"github.com/effective-security/porto/restserver/ready"
@@ -83,10 +85,11 @@ type servers struct {
 
 // configureListeners parses cfg.ListenURLs, builds the shared server TLS
 // config (which starts its certificate reloader) when cfg.ServerTLS is set,
+// with tlsFileReader as the reader of its files (nil is os.ReadFile),
 // and opens one listener per unique address. On error every listener opened
 // so far is closed and the reloader is stopped. The caller owns the returned
 // TLSInfo and must Close it.
-func configureListeners(cfg *Config) (_ map[string]*serveCtx, _ *transport.TLSInfo, err error) {
+func configureListeners(cfg *Config, tlsFileReader tlsconfig.FileReader) (_ map[string]*serveCtx, _ *transport.TLSInfo, err error) {
 	urls, err := cfg.ParseListenURLs()
 	if err != nil {
 		return nil, nil, err
@@ -114,31 +117,16 @@ func configureListeners(cfg *Config) (_ map[string]*serveCtx, _ *transport.TLSIn
 		}
 	}()
 
-	if !cfg.ServerTLS.Empty() {
-		from := cfg.ServerTLS
-		clientauthType := tls.VerifyClientCertIfGiven
-		if from.GetClientCertAuth() {
-			clientauthType = tls.RequireAndVerifyClientCert
-		}
-		var minVersion uint16
-		if minVersion, err = from.minVersion(); err != nil {
-			return nil, nil, err
-		}
-		tlsInfo = &transport.TLSInfo{
-			CertFile:         from.CertFile,
-			KeyFile:          from.KeyFile,
-			TrustedCAFile:    from.TrustedCAFile,
-			ClientCAFile:     from.ClientCAFile,
-			ClientAuthType:   clientauthType,
-			MinVersion:       minVersion,
-			CipherSuites:     from.CipherSuites,
-			HandshakeTimeout: cfg.Timeouts.Handshake,
-			// CRLVerifier : TODO
-		}
-
+	if tlsInfo, err = newTLSInfo(cfg, tlsFileReader); err != nil {
+		return nil, nil, err
+	}
+	if tlsInfo != nil {
 		if _, err = tlsInfo.ServerTLSWithReloader(); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err = resolveListenURLs(urls, tlsInfo != nil); err != nil {
+		return nil, nil, err
 	}
 
 	gopts := []grpc.ServerOption{}
@@ -159,19 +147,9 @@ func configureListeners(cfg *Config) (_ map[string]*serveCtx, _ *transport.TLSIn
 	}
 	gopts = append(gopts, grpc.KeepaliveParams(ka))
 
-	for _, u := range urls {
-		if u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "unix" && u.Scheme != "unixs" {
-			return nil, nil, errors.Errorf("unsupported URL scheme %q", u.Scheme)
-		}
-
-		if u.Scheme == "" && tlsInfo != nil {
-			u.Scheme = "https"
-		}
-		if (u.Scheme == "https" || u.Scheme == "unixs") && tlsInfo == nil {
-			return nil, nil, errors.Errorf("TLS key/cert must be provided for the url %s with HTTPS scheme", u.String())
-		}
+	for i, u := range urls {
 		if (u.Scheme == "http" || u.Scheme == "unix") && tlsInfo != nil {
-			logger.KV(xlog.WARNING, "reason", "tls_without_https_scheme", "url", u.String())
+			logger.KV(xlog.WARNING, "reason", "tls_without_https_scheme", "scheme", u.Scheme, "index", i)
 		}
 
 		ctx, cancel := context.WithCancel(context.Background())
@@ -191,7 +169,7 @@ func configureListeners(cfg *Config) (_ map[string]*serveCtx, _ *transport.TLSIn
 		// net.Listener will rewrite ipv4 0.0.0.0 to ipv6 [::], breaking
 		// hosts that disable ipv6. So, use the address given by the user.
 
-		if u.Scheme == "unix" || u.Scheme == "unixs" {
+		if isUnixURL(u) {
 			sctx.network = "unix"
 			sctx.addr = u.Host + u.Path
 		}
@@ -228,6 +206,86 @@ func configureListeners(cfg *Config) (_ map[string]*serveCtx, _ *transport.TLSIn
 	}
 
 	return sctxs, tlsInfo, nil
+}
+
+// newTLSInfo returns the TLS settings of the listeners from cfg.ServerTLS, or
+// nil when it is not set. It reads no file.
+func newTLSInfo(cfg *Config, tlsFileReader tlsconfig.FileReader) (*transport.TLSInfo, error) {
+	from := cfg.ServerTLS
+	if from.Empty() {
+		return nil, nil
+	}
+	clientauthType := tls.VerifyClientCertIfGiven
+	if from.GetClientCertAuth() {
+		clientauthType = tls.RequireAndVerifyClientCert
+	}
+	minVersion, err := from.minVersion()
+	if err != nil {
+		return nil, err
+	}
+	return &transport.TLSInfo{
+		CertFile:         from.CertFile,
+		KeyFile:          from.KeyFile,
+		TrustedCAFile:    from.TrustedCAFile,
+		ClientCAFile:     from.ClientCAFile,
+		ClientAuthType:   clientauthType,
+		MinVersion:       minVersion,
+		CipherSuites:     from.CipherSuites,
+		FileReader:       tlsFileReader,
+		HandshakeTimeout: cfg.Timeouts.Handshake,
+		// CRLVerifier : TODO
+	}, nil
+}
+
+// resolveListenURLs checks the scheme and the port of each listen URL, and
+// sets the scheme of a URL that has none to https when the server has TLS.
+// An error names the URL by its index, as those of ParseListenURLs do.
+func resolveListenURLs(urls []*url.URL, hasTLS bool) error {
+	for i, u := range urls {
+		switch u.Scheme {
+		case "http", "unix":
+		case "https", "unixs":
+			if !hasTLS {
+				return errors.Errorf("TLS key/cert must be provided for listen_urls[%d] with HTTPS scheme", i)
+			}
+		case "":
+			if hasTLS {
+				u.Scheme = "https"
+			}
+		default:
+			return errors.Errorf("listen_urls[%d] has an unsupported scheme: use http, https, unix or unixs", i)
+		}
+		if isUnixURL(u) {
+			if u.Host+u.Path == "" {
+				return errors.Errorf("listen_urls[%d] has no socket path: the form is unix:///path", i)
+			}
+			continue
+		}
+		if !validPort(u.Host) {
+			return errors.Errorf("listen_urls[%d] has no valid port: the form is scheme://host:port", i)
+		}
+	}
+	return nil
+}
+
+// isUnixURL reports whether u is the address of a Unix socket.
+func isUnixURL(u *url.URL) bool {
+	return u.Scheme == "unix" || u.Scheme == "unixs"
+}
+
+// validPort reports whether net.Listen accepts the port of a TCP address. An
+// empty address or port lets the system choose the port.
+func validPort(addr string) bool {
+	if addr == "" {
+		return true
+	}
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	// url.Parse accepts digits only, so this looks up no service name
+	_, err = net.LookupPort("tcp", port)
+	return err == nil
 }
 
 // serve accepts incoming connections on the listener l,

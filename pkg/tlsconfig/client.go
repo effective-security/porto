@@ -29,9 +29,10 @@ type ClientTLS struct {
 
 // Config reads the files and returns the tls.Config of the client. The
 // files are read once: use NewClientTLSWithReloader for a certificate that
-// is replaced while the client runs.
-func (c *ClientTLS) Config() (*tls.Config, error) {
-	cfg, err := NewClientTLSFromFiles(c.CertFile, c.KeyFile, c.TrustedCAFile)
+// is replaced while the client runs. WithFileReader replaces os.ReadFile for
+// every file.
+func (c *ClientTLS) Config(opts ...Option) (*tls.Config, error) {
+	cfg, err := NewClientTLSFromFiles(c.CertFile, c.KeyFile, c.TrustedCAFile, opts...)
 	if err != nil {
 		return nil, err
 	}

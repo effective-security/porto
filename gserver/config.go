@@ -17,7 +17,6 @@ import (
 	"github.com/effective-security/porto/xhttp/header"
 	"github.com/effective-security/porto/xhttp/identity"
 	"github.com/effective-security/porto/xhttp/limits"
-	"github.com/effective-security/x/netutil"
 )
 
 const (
@@ -285,6 +284,9 @@ func (c *Config) shutdownTimeout() time.Duration {
 // validate implements Validate and returns the parsed trusted proxy policy,
 // so Start does not parse TrustedProxyCIDRs a second time.
 func (c *Config) validate() (*identity.TrustedProxies, error) {
+	if c == nil {
+		return nil, errors.New("server configuration is missing")
+	}
 	trustedProxies, err := identity.ParseTrustedProxies(c.TrustedProxyCIDRs)
 	if err != nil {
 		return nil, err
@@ -312,9 +314,38 @@ func (c *Config) validate() (*identity.TrustedProxies, error) {
 }
 
 // ParseListenURLs parses ListenURLs into URLs, returning an error for any
-// malformed entry.
+// malformed entry. The error names the entry by its index and does not repeat
+// it, since a URL can have credentials.
 func (c *Config) ParseListenURLs() ([]*url.URL, error) {
-	return netutil.ParseURLs(c.ListenURLs)
+	urls := make([]*url.URL, len(c.ListenURLs))
+	for i, s := range c.ListenURLs {
+		s = strings.TrimSpace(s)
+		u, err := url.Parse(s)
+		if err != nil {
+			// the error of url.Parse repeats the URL
+			return nil, errors.Errorf("listen_urls[%d] is not a valid URL", i)
+		}
+		if !isUnixURL(u) && hasNoAuthority(s, u) {
+			return nil, errors.Errorf("listen_urls[%d] has no host: the form is scheme://host:port", i)
+		}
+		urls[i] = u
+	}
+	return urls, nil
+}
+
+// hasNoAuthority reports whether s, parsed as u, has its address in another
+// part than the host ("http:/127.0.0.1:80", "http:127.0.0.1:80",
+// "http://127.0.0.1:80@") or has none ("http:", ""). With the empty host the
+// server would listen on every interface, on a port that the system chooses;
+// "http://" and nothing else asks for that.
+func hasNoAuthority(s string, u *url.URL) bool {
+	if u.Host != "" || (u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if u.Scheme != "" {
+		s = s[len(u.Scheme)+1:]
+	}
+	return s != "//"
 }
 
 // Empty returns true if the receiver is nil or either CertFile or KeyFile is unset.

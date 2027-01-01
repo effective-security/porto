@@ -18,6 +18,7 @@ import (
 	"github.com/effective-security/x/netutil"
 	"github.com/effective-security/xlog"
 	"github.com/effective-security/xpki/v2/jwt"
+	"github.com/effective-security/xpki/v2/jwt/dpop"
 	"go.uber.org/dig"
 	"google.golang.org/grpc"
 )
@@ -182,14 +183,10 @@ func (e *Server) resolveDependencies(container *dig.Container) error {
 		return errors.WithMessage(err, "unable to inject dependencies")
 	}
 
-	identityMap := e.cfg.IdentityMap
-	if identityMap == nil {
-		identityMap = &roles.IdentityMap{}
-	}
 	var jwtparser jwt.Parser
 	// The container builds the parser, with all it depends on, when it is
 	// asked for: do not ask for a listener that checks no tokens.
-	if identityMap.JWT.Enabled || identityMap.DPoP.Enabled {
+	if m := e.cfg.IdentityMap; m != nil && (m.JWT.Enabled || m.DPoP.Enabled) {
 		err = container.Invoke(func(p jwt.Parser) {
 			jwtparser = p
 		})
@@ -197,23 +194,38 @@ func (e *Server) resolveDependencies(container *dig.Container) error {
 			return errors.WithMessage(err, "identity_map: unable to get the token parser")
 		}
 	}
-	e.identity, err = roles.New(identityMap, jwtparser, roles.WithReplayCache(e.opts.dpopReplayCache))
+	e.identity, err = newIdentityProvider(&e.cfg, jwtparser, e.opts.dpopReplayCache)
 	if err != nil {
-		return errors.WithMessage(err, "unable to create roles AuthZ")
+		return err
 	}
+	e.authz, err = newAuthz(e.cfg.Authz)
+	return err
+}
 
-	authzCfg := e.cfg.Authz
-	if authzCfg != nil &&
-		(len(authzCfg.Allow) > 0 ||
-			len(authzCfg.AllowAny) > 0 ||
-			len(authzCfg.AllowAnyExact) > 0 ||
-			len(authzCfg.AllowAnyRole) > 0) {
-		e.authz, err = authz.New(authzCfg)
-		if err != nil {
-			return err
-		}
+// newIdentityProvider returns the identity provider of cfg.IdentityMap; a nil
+// map enables no method.
+func newIdentityProvider(cfg *Config, parser jwt.Parser, replay dpop.ReplayCache) (roles.IdentityProvider, error) {
+	identityMap := cfg.IdentityMap
+	if identityMap == nil {
+		identityMap = &roles.IdentityMap{}
 	}
-	return nil
+	provider, err := roles.New(identityMap, parser, roles.WithReplayCache(replay))
+	if err != nil {
+		return nil, errors.WithMessage(err, "unable to create roles AuthZ")
+	}
+	return provider, nil
+}
+
+// newAuthz returns the provider of the rules of cfg, or nil when it has none.
+func newAuthz(cfg *authz.Config) (*authz.Provider, error) {
+	if cfg == nil ||
+		(len(cfg.Allow) == 0 &&
+			len(cfg.AllowAny) == 0 &&
+			len(cfg.AllowAnyExact) == 0 &&
+			len(cfg.AllowAnyRole) == 0) {
+		return nil, nil
+	}
+	return authz.New(cfg)
 }
 
 // abort releases a server that never started serving. No serve goroutine
@@ -260,7 +272,9 @@ func newServer(
 	}
 
 	for _, o := range opts {
-		o.apply(&e.opts)
+		if o != nil {
+			o.apply(&e.opts)
+		}
 	}
 
 	// From here on, e is returned with the error so Start can release the
@@ -279,7 +293,7 @@ func newServer(
 
 	logger.KV(xlog.TRACE, "status", "configuring_listeners", "server", name)
 
-	e.sctxs, e.tlsInfo, err = configureListeners(cfg)
+	e.sctxs, e.tlsInfo, err = configureListeners(cfg, e.opts.tlsFileReader)
 	if err != nil {
 		return e, err
 	}

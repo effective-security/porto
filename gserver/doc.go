@@ -54,6 +54,14 @@
 //	defer srv.Close()
 //	<-srv.Err() // or wait for a signal
 //
+// Check reports, for a dry run, what Start would refuse in the configuration:
+// the addresses, the files of server_tls, the identity map and the authz
+// rules. It opens no address and starts nothing:
+//
+//	if dryRun {
+//		return gserver.Check(cfg, parser)
+//	}
+//
 // With DPoP authentication, WithDPoPReplayCache refuses a proof that was used
 // before. Instances of a server share the store of the cache.
 //

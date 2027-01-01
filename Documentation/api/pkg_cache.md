@@ -79,6 +79,7 @@ for {
 ## Index
 
 - [Variables](<#variables>)
+- [func CheckRedis\(cfg RedisConfig, opts ...RedisOption\) error](<#CheckRedis>)
 - [func GetOrSet\(ctx context.Context, p Provider, key string, value any, getter func\(\) \(any, error\)\) error](<#GetOrSet>)
 - [func IsNotFoundError\(err error\) bool](<#IsNotFoundError>)
 - [func JoinKey\(parts ...string\) \(string, error\)](<#JoinKey>)
@@ -86,8 +87,10 @@ for {
 - [type Provider](<#Provider>)
   - [func NewMemoryProvider\(prefix string\) Provider](<#NewMemoryProvider>)
   - [func NewProxyProvider\(prefix string, prov Provider\) Provider](<#NewProxyProvider>)
-  - [func NewRedisProvider\(cfg RedisConfig, prefix string\) \(Provider, error\)](<#NewRedisProvider>)
+  - [func NewRedisProvider\(cfg RedisConfig, prefix string, opts ...RedisOption\) \(Provider, error\)](<#NewRedisProvider>)
 - [type RedisConfig](<#RedisConfig>)
+- [type RedisOption](<#RedisOption>)
+  - [func WithTLSFileReader\(reader tlsconfig.FileReader\) RedisOption](<#WithTLSFileReader>)
 - [type Subscription](<#Subscription>)
 
 
@@ -122,6 +125,15 @@ var KeepTTL = time.Duration(-1)
 ```go
 var NowFunc = time.Now
 ```
+
+<a name="CheckRedis"></a>
+## func [CheckRedis](<https://github.com/effective-security/porto/blob/main/pkg/cache/redis.go#L95>)
+
+```go
+func CheckRedis(cfg RedisConfig, opts ...RedisOption) error
+```
+
+CheckRedis reports whether NewRedisProvider would refuse cfg, with the same error, for a dry run of a service: the address with the options of its URL, and the files and the version of cfg.ClientTLS. It builds no client, which with min\_idle\_conns connects as soon as it is built, so it does not tell whether a Redis is there. Pass the options of NewRedisProvider.
 
 <a name="GetOrSet"></a>
 ## func [GetOrSet](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L216>)
@@ -348,13 +360,13 @@ func NewProxyProvider(prefix string, prov Provider) Provider
 NewProxyProvider returns a Provider that stores every key under prefix in prov, which cleans the combined key again; like a key, prefix cannot leave prov's namespace. ListKeys and Keys strip prefix again. Its Close is a no\-op \(the parent owns the connection\) and Publish/Subscribe pass channels through unprefixed.
 
 <a name="NewRedisProvider"></a>
-### func [NewRedisProvider](<https://github.com/effective-security/porto/blob/main/pkg/cache/redis.go#L48>)
+### func [NewRedisProvider](<https://github.com/effective-security/porto/blob/main/pkg/cache/redis.go#L66>)
 
 ```go
-func NewRedisProvider(cfg RedisConfig, prefix string) (Provider, error)
+func NewRedisProvider(cfg RedisConfig, prefix string, opts ...RedisOption) (Provider, error)
 ```
 
-NewRedisProvider returns a Provider backed by Redis. cfg.Server is parsed with redis.ParseURL, and a malformed URL is reported without the URL, which may embed a password; cfg.ClientTLS files \(if set\) configure TLS and cfg.Password overrides the URL credentials. An empty prefix becomes "/"; a zero cfg.TTL becomes 1h. Maintenance notifications are disabled. The connection is established lazily, so a bad address only fails later.
+NewRedisProvider returns a Provider backed by Redis. cfg.Server is parsed with redis.ParseURL, and the error for an address that is refused repeats nothing of it, since it may embed a password; cfg.ClientTLS files \(if set\) configure TLS and cfg.Password overrides the URL credentials. An empty prefix becomes "/"; a zero cfg.TTL becomes 1h. Maintenance notifications are disabled. The connection is established lazily, so an address where no Redis listens only fails later. CheckRedis checks cfg alone.
 
 <a name="RedisConfig"></a>
 ## type [RedisConfig](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L37-L48>)
@@ -375,6 +387,24 @@ type RedisConfig struct {
     Password string `json:"password,omitempty" yaml:"password,omitempty"`
 }
 ```
+
+<a name="RedisOption"></a>
+## type [RedisOption](<https://github.com/effective-security/porto/blob/main/pkg/cache/redis.go#L26>)
+
+RedisOption customizes NewRedisProvider.
+
+```go
+type RedisOption func(*redisOptions)
+```
+
+<a name="WithTLSFileReader"></a>
+### func [WithTLSFileReader](<https://github.com/effective-security/porto/blob/main/pkg/cache/redis.go#L35>)
+
+```go
+func WithTLSFileReader(reader tlsconfig.FileReader) RedisOption
+```
+
+WithTLSFileReader reads the files of RedisConfig.ClientTLS with reader in place of os.ReadFile; see tlsconfig.WithFileReader.
 
 <a name="Subscription"></a>
 ## type [Subscription](<https://github.com/effective-security/porto/blob/main/pkg/cache/cache.go#L62-L79>)

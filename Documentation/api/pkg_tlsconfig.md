@@ -15,6 +15,7 @@ Entry points:
 - SetMinVersion lowers a config to TLS 1.2 for older peers, and ParseTLSVersion reads "1.2"/"1.3" from configuration. Go signs with ML\-DSA only in TLS 1.3, so SetMinVersion rejects TLS 1.2 for a config holding an ML\-DSA certificate \(IsMLDSACertificate\).
 - KeypairReloader polls the cert/key files' modification times on a ticker and reloads them \(also forced once per hour\). Use GetKeypairFunc as tls.Config.GetCertificate on servers and GetClientCertificateFunc as tls.Config.GetClientCertificate on clients.
 - NewHTTPTransportWithReloader returns an http.RoundTripper whose client certificate is swapped in on reload.
+- WithFileReader is an option of every function that loads files, and of ClientTLS.Config: it reads them, at each reload too, with a reader of the caller in place of os.ReadFile.
 - UpdateCipherSuites maps cipher suite names to tls.Config.CipherSuites. The names come from tls.CipherSuites; suites in tls.InsecureCipherSuites and TLS 1.3 suites \(not configurable in Go\) are rejected.
 
 Server example:
@@ -51,23 +52,24 @@ An expired certificate is rejected during reload. If the current certificate lat
 - [Constants](<#constants>)
 - [func GetCipherSuite\(s string\) \(uint16, bool\)](<#GetCipherSuite>)
 - [func IsMLDSACertificate\(cert \*tls.Certificate\) bool](<#IsMLDSACertificate>)
-- [func LoadX509KeyPairWithOCSP\(certFile, keyFile string\) \(\*tls.Certificate, error\)](<#LoadX509KeyPairWithOCSP>)
-- [func NewClientTLSFromFiles\(certFile, keyFile, rootsFile string\) \(\*tls.Config, error\)](<#NewClientTLSFromFiles>)
-- [func NewServerTLSFromFiles\(certFile, keyFile, rootsFile, caFile string, clientauthType tls.ClientAuthType\) \(\*tls.Config, error\)](<#NewServerTLSFromFiles>)
+- [func LoadX509KeyPairWithOCSP\(certFile, keyFile string, opts ...Option\) \(\*tls.Certificate, error\)](<#LoadX509KeyPairWithOCSP>)
+- [func NewClientTLSFromFiles\(certFile, keyFile, rootsFile string, opts ...Option\) \(\*tls.Config, error\)](<#NewClientTLSFromFiles>)
+- [func NewServerTLSFromFiles\(certFile, keyFile, rootsFile, caFile string, clientauthType tls.ClientAuthType, opts ...Option\) \(\*tls.Config, error\)](<#NewServerTLSFromFiles>)
 - [func ParseTLSVersion\(name string\) \(uint16, error\)](<#ParseTLSVersion>)
 - [func SetMinVersion\(cfg \*tls.Config, version uint16\) error](<#SetMinVersion>)
 - [func UpdateCipherSuites\(cfg \*tls.Config, ss \[\]string\) error](<#UpdateCipherSuites>)
 - [func X509KeyPair\(certPEMBlock, keyPEMBlock \[\]byte\) \(\*tls.Certificate, error\)](<#X509KeyPair>)
 - [func X509KeyPairWithOCSP\(certPEMBlock, keyPEMBlock, ocspStaple \[\]byte\) \(\*tls.Certificate, error\)](<#X509KeyPairWithOCSP>)
 - [type ClientTLS](<#ClientTLS>)
-  - [func \(c \*ClientTLS\) Config\(\) \(\*tls.Config, error\)](<#ClientTLS.Config>)
+  - [func \(c \*ClientTLS\) Config\(opts ...Option\) \(\*tls.Config, error\)](<#ClientTLS.Config>)
+- [type FileReader](<#FileReader>)
 - [type HTTPTransport](<#HTTPTransport>)
-  - [func NewHTTPTransportWithReloader\(certFile, keyFile, rootsFile string, checkInterval time.Duration, HTTPUserTransport \*http.Transport\) \(\*HTTPTransport, error\)](<#NewHTTPTransportWithReloader>)
+  - [func NewHTTPTransportWithReloader\(certFile, keyFile, rootsFile string, checkInterval time.Duration, HTTPUserTransport \*http.Transport, opts ...Option\) \(\*HTTPTransport, error\)](<#NewHTTPTransportWithReloader>)
   - [func \(t \*HTTPTransport\) Close\(\) error](<#HTTPTransport.Close>)
   - [func \(t \*HTTPTransport\) RoundTrip\(r \*http.Request\) \(\*http.Response, error\)](<#HTTPTransport.RoundTrip>)
 - [type KeypairReloader](<#KeypairReloader>)
-  - [func NewClientTLSWithReloader\(certFile, keyFile, rootsFile string, checkInterval time.Duration\) \(\*tls.Config, \*KeypairReloader, error\)](<#NewClientTLSWithReloader>)
-  - [func NewKeypairReloader\(label, certPath, keyPath string, checkInterval time.Duration\) \(\*KeypairReloader, error\)](<#NewKeypairReloader>)
+  - [func NewClientTLSWithReloader\(certFile, keyFile, rootsFile string, checkInterval time.Duration, opts ...Option\) \(\*tls.Config, \*KeypairReloader, error\)](<#NewClientTLSWithReloader>)
+  - [func NewKeypairReloader\(label, certPath, keyPath string, checkInterval time.Duration, opts ...Option\) \(\*KeypairReloader, error\)](<#NewKeypairReloader>)
   - [func \(k \*KeypairReloader\) CertAndKeyFiles\(\) \(string, string\)](<#KeypairReloader.CertAndKeyFiles>)
   - [func \(k \*KeypairReloader\) Close\(\) error](<#KeypairReloader.Close>)
   - [func \(k \*KeypairReloader\) GetClientCertificateFunc\(\) func\(\*tls.CertificateRequestInfo\) \(\*tls.Certificate, error\)](<#KeypairReloader.GetClientCertificateFunc>)
@@ -78,6 +80,8 @@ An expired certificate is rejected during reload. If the current certificate lat
   - [func \(k \*KeypairReloader\) OnReload\(f OnReloadFunc\) \*KeypairReloader](<#KeypairReloader.OnReload>)
   - [func \(k \*KeypairReloader\) Reload\(\) error](<#KeypairReloader.Reload>)
 - [type OnReloadFunc](<#OnReloadFunc>)
+- [type Option](<#Option>)
+  - [func WithFileReader\(reader FileReader\) Option](<#WithFileReader>)
 
 
 ## Constants
@@ -98,7 +102,7 @@ func GetCipherSuite(s string) (uint16, bool)
 GetCipherSuite returns the ID for a cipher suite name such as "TLS\_ECDHE\_RSA\_WITH\_AES\_128\_GCM\_SHA256" and whether UpdateCipherSuites accepts it: the name must be a TLS 1.0\-1.2 suite that crypto/tls implements and does not list in tls.InsecureCipherSuites.
 
 <a name="IsMLDSACertificate"></a>
-## func [IsMLDSACertificate](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L85>)
+## func [IsMLDSACertificate](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L84>)
 
 ```go
 func IsMLDSACertificate(cert *tls.Certificate) bool
@@ -107,34 +111,34 @@ func IsMLDSACertificate(cert *tls.Certificate) bool
 IsMLDSACertificate reports whether the pair's leaf has an ML\-DSA public key. It reads Leaf when set, else the public key of the private key \(a crypto.Signer, so an HSM or KMS wrapper of an ML\-DSA key is recognised too\), and is false for a nil pair or one without a parsed leaf and a non\-signer key.
 
 <a name="LoadX509KeyPairWithOCSP"></a>
-## func [LoadX509KeyPairWithOCSP](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tls.go#L34>)
+## func [LoadX509KeyPairWithOCSP](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tls.go#L33>)
 
 ```go
-func LoadX509KeyPairWithOCSP(certFile, keyFile string) (*tls.Certificate, error)
+func LoadX509KeyPairWithOCSP(certFile, keyFile string, opts ...Option) (*tls.Certificate, error)
 ```
 
-LoadX509KeyPairWithOCSP reads a PEM certificate chain and private key from files and, if a file named "\<certFile without extension\>.ocsp" exists, uses its content as the OCSP staple \(see X509KeyPairWithOCSP\). A missing OCSP file is not an error. The certificate file may contain intermediates after the leaf.
+LoadX509KeyPairWithOCSP reads a PEM certificate chain and private key from files and, if a file named "\<certFile without extension\>.ocsp" exists, uses its content as the OCSP staple \(see X509KeyPairWithOCSP\). A missing OCSP file is not an error. The certificate file may contain intermediates after the leaf. WithFileReader replaces os.ReadFile.
 
 <a name="NewClientTLSFromFiles"></a>
-## func [NewClientTLSFromFiles](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L150>)
+## func [NewClientTLSFromFiles](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L151>)
 
 ```go
-func NewClientTLSFromFiles(certFile, keyFile, rootsFile string) (*tls.Config, error)
+func NewClientTLSFromFiles(certFile, keyFile, rootsFile string, opts ...Option) (*tls.Config, error)
 ```
 
-NewClientTLSFromFiles builds a client tls.Config \(MinVersion TLS 1.3, ALPN h2/http1.1\) from PEM files. rootsFile \(optional\) sets RootCAs; when empty the OS roots are used. certFile/keyFile \(optional\) set the client certificate for mutual TLS. The certificate is loaded once; use NewClientTLSWithReloader for rotation. Use SetMinVersion to reach servers limited to TLS 1.2; an ML\-DSA client certificate needs TLS 1.3.
+NewClientTLSFromFiles builds a client tls.Config \(MinVersion TLS 1.3, ALPN h2/http1.1\) from PEM files. rootsFile \(optional\) sets RootCAs; when empty the OS roots are used. certFile/keyFile \(optional\) set the client certificate for mutual TLS. The certificate is loaded once; use NewClientTLSWithReloader for rotation. Use SetMinVersion to reach servers limited to TLS 1.2; an ML\-DSA client certificate needs TLS 1.3. WithFileReader replaces os.ReadFile for every file.
 
 <a name="NewServerTLSFromFiles"></a>
 ## func [NewServerTLSFromFiles](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L110>)
 
 ```go
-func NewServerTLSFromFiles(certFile, keyFile, rootsFile, caFile string, clientauthType tls.ClientAuthType) (*tls.Config, error)
+func NewServerTLSFromFiles(certFile, keyFile, rootsFile, caFile string, clientauthType tls.ClientAuthType, opts ...Option) (*tls.Config, error)
 ```
 
-NewServerTLSFromFiles builds a server tls.Config \(MinVersion TLS 1.3, ALPN h2/http1.1\) from PEM files. certFile and keyFile are required; an OCSP staple is loaded from "\<cert basename\>.ocsp" if present. rootsFile \(optional\) is used as both RootCAs and ClientCAs; caFile \(optional\) overrides ClientCAs. When both are empty the OS roots are used and client certificates cannot be verified. clientauthType is applied as\-is. CA files must contain at least one valid certificate. The returned config has no GetCertificate; pair it with KeypairReloader for rotation. Use SetMinVersion to admit TLS 1.2 clients; an ML\-DSA certificate needs TLS 1.3.
+NewServerTLSFromFiles builds a server tls.Config \(MinVersion TLS 1.3, ALPN h2/http1.1\) from PEM files. certFile and keyFile are required; an OCSP staple is loaded from "\<cert basename\>.ocsp" if present. rootsFile \(optional\) is used as both RootCAs and ClientCAs; caFile \(optional\) overrides ClientCAs. When both are empty the OS roots are used and client certificates cannot be verified. clientauthType is applied as\-is. CA files must contain at least one valid certificate. The returned config has no GetCertificate; pair it with KeypairReloader for rotation. Use SetMinVersion to admit TLS 1.2 clients; an ML\-DSA certificate needs TLS 1.3. WithFileReader replaces os.ReadFile for every file.
 
 <a name="ParseTLSVersion"></a>
-## func [ParseTLSVersion](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L38>)
+## func [ParseTLSVersion](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L37>)
 
 ```go
 func ParseTLSVersion(name string) (uint16, error)
@@ -143,7 +147,7 @@ func ParseTLSVersion(name string) (uint16, error)
 ParseTLSVersion returns the crypto/tls version constant for a configured minimum version: "1.2", "1.3", "TLS1.2", "TLS 1.3" and so on, ignoring case and spaces. An empty string is DefaultMinVersion. TLS 1.0 and 1.1 and unknown names return an error.
 
 <a name="SetMinVersion"></a>
-## func [SetMinVersion](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L57>)
+## func [SetMinVersion](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L56>)
 
 ```go
 func SetMinVersion(cfg *tls.Config, version uint16) error
@@ -161,7 +165,7 @@ func UpdateCipherSuites(cfg *tls.Config, ss []string) error
 UpdateCipherSuites sets cfg.CipherSuites, the enabled TLS 1.0\-1.2 suites, from names. It restricts which suites can be negotiated, not their preference: Go ignores the order of tls.Config.CipherSuites, and PreferServerCipherSuites has no effect. An empty list is a no\-op. Names are checked like GetCipherSuite; it returns an error, leaving cfg unchanged, if CipherSuites is already set or a name is unknown, insecure or a TLS 1.3 suite \(TLS 1.3 suites are not configurable in Go\).
 
 <a name="X509KeyPair"></a>
-## func [X509KeyPair](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tls.go#L59>)
+## func [X509KeyPair](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tls.go#L57>)
 
 ```go
 func X509KeyPair(certPEMBlock, keyPEMBlock []byte) (*tls.Certificate, error)
@@ -170,7 +174,7 @@ func X509KeyPair(certPEMBlock, keyPEMBlock []byte) (*tls.Certificate, error)
 X509KeyPair is X509KeyPairWithOCSP without an OCSP staple. Unlike tls.X509KeyPair it always populates Certificate.Leaf.
 
 <a name="X509KeyPairWithOCSP"></a>
-## func [X509KeyPairWithOCSP](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tls.go#L72>)
+## func [X509KeyPairWithOCSP](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tls.go#L70>)
 
 ```go
 func X509KeyPairWithOCSP(certPEMBlock, keyPEMBlock, ocspStaple []byte) (*tls.Certificate, error)
@@ -202,16 +206,25 @@ type ClientTLS struct {
 ```
 
 <a name="ClientTLS.Config"></a>
-### func \(\*ClientTLS\) [Config](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/client.go#L33>)
+### func \(\*ClientTLS\) [Config](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/client.go#L34>)
 
 ```go
-func (c *ClientTLS) Config() (*tls.Config, error)
+func (c *ClientTLS) Config(opts ...Option) (*tls.Config, error)
 ```
 
-Config reads the files and returns the tls.Config of the client. The files are read once: use NewClientTLSWithReloader for a certificate that is replaced while the client runs.
+Config reads the files and returns the tls.Config of the client. The files are read once: use NewClientTLSWithReloader for a certificate that is replaced while the client runs. WithFileReader replaces os.ReadFile for every file.
+
+<a name="FileReader"></a>
+## type [FileReader](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/options.go#L18>)
+
+FileReader returns the content of the file name, as os.ReadFile does. It is an alias, so that a configloader.FileReader of the module x is one too. The name is the one of the configuration. For a file that does not exist the error must match fs.ErrNotExist \(errors.Is\), which is how an OCSP staple that is not there is told from one that cannot be read. The reader must be safe for concurrent use: every reloader calls it from a goroutine of its own.
+
+```go
+type FileReader = func(name string) ([]byte, error)
+```
 
 <a name="HTTPTransport"></a>
-## type [HTTPTransport](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L269-L273>)
+## type [HTTPTransport](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L273-L277>)
 
 HTTPTransport is an http.RoundTripper that uses the current client certificate for each new TLS handshake. Create it with NewHTTPTransportWithReloader.
 
@@ -222,16 +235,16 @@ type HTTPTransport struct {
 ```
 
 <a name="NewHTTPTransportWithReloader"></a>
-### func [NewHTTPTransportWithReloader](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L223-L226>)
+### func [NewHTTPTransportWithReloader](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L226-L230>)
 
 ```go
-func NewHTTPTransportWithReloader(certFile, keyFile, rootsFile string, checkInterval time.Duration, HTTPUserTransport *http.Transport) (*HTTPTransport, error)
+func NewHTTPTransportWithReloader(certFile, keyFile, rootsFile string, checkInterval time.Duration, HTTPUserTransport *http.Transport, opts ...Option) (*HTTPTransport, error)
 ```
 
-NewHTTPTransportWithReloader returns an HTTPTransport with a fixed TLS client config that obtains the current certificate for each handshake. Reloads close idle connections so new dials use the new pair. The supplied transport is cloned before use. When HTTPUserTransport is nil a clone of http.DefaultTransport with 100 max idle/per\-host connections is used. The caller must Close the returned transport to stop the reloader.
+NewHTTPTransportWithReloader returns an HTTPTransport with a fixed TLS client config that obtains the current certificate for each handshake. Reloads close idle connections so new dials use the new pair. The supplied transport is cloned before use. When HTTPUserTransport is nil a clone of http.DefaultTransport with 100 max idle/per\-host connections is used. The opts apply to the reloads too. The caller must Close the returned transport to stop the reloader.
 
 <a name="HTTPTransport.Close"></a>
-### func \(\*HTTPTransport\) [Close](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L287>)
+### func \(\*HTTPTransport\) [Close](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L291>)
 
 ```go
 func (t *HTTPTransport) Close() error
@@ -240,7 +253,7 @@ func (t *HTTPTransport) Close() error
 Close stops the certificate reloader and closes idle connections on the wrapped transport. It returns an error on a second call.
 
 <a name="HTTPTransport.RoundTrip"></a>
-### func \(\*HTTPTransport\) [RoundTrip](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L276>)
+### func \(\*HTTPTransport\) [RoundTrip](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L280>)
 
 ```go
 func (t *HTTPTransport) RoundTrip(r *http.Request) (*http.Response, error)
@@ -249,7 +262,7 @@ func (t *HTTPTransport) RoundTrip(r *http.Request) (*http.Response, error)
 RoundTrip forwards the request. Errors are returned with a stack trace attached.
 
 <a name="KeypairReloader"></a>
-## type [KeypairReloader](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L35-L50>)
+## type [KeypairReloader](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L36-L52>)
 
 KeypairReloader loads a TLS certificate/key pair from files and reloads it in a background goroutine when either file's modification time changes, or at least once per hour. Obtain the current pair via Keypair, GetKeypairFunc \(server\) or GetClientCertificateFunc \(client\). Close stops the goroutine. Expired certificates are rejected; a failed reload keeps the previous pair.
 
@@ -260,25 +273,25 @@ type KeypairReloader struct {
 ```
 
 <a name="NewClientTLSWithReloader"></a>
-### func [NewClientTLSWithReloader](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L202>)
+### func [NewClientTLSWithReloader](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/tlsconfig.go#L204>)
 
 ```go
-func NewClientTLSWithReloader(certFile, keyFile, rootsFile string, checkInterval time.Duration) (*tls.Config, *KeypairReloader, error)
+func NewClientTLSWithReloader(certFile, keyFile, rootsFile string, checkInterval time.Duration, opts ...Option) (*tls.Config, *KeypairReloader, error)
 ```
 
-NewClientTLSWithReloader is NewClientTLSFromFiles plus a KeypairReloader wired as GetClientCertificate, polling every checkInterval. certFile and keyFile are required. The caller must Close the returned reloader.
+NewClientTLSWithReloader is NewClientTLSFromFiles plus a KeypairReloader wired as GetClientCertificate, polling every checkInterval. certFile and keyFile are required. The opts apply to the reloads too. The caller must Close the returned reloader.
 
 <a name="NewKeypairReloader"></a>
-### func [NewKeypairReloader](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L56>)
+### func [NewKeypairReloader](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L59>)
 
 ```go
-func NewKeypairReloader(label, certPath, keyPath string, checkInterval time.Duration) (*KeypairReloader, error)
+func NewKeypairReloader(label, certPath, keyPath string, checkInterval time.Duration, opts ...Option) (*KeypairReloader, error)
 ```
 
-NewKeypairReloader loads the pair once \(returning an error on failure\) and starts a goroutine that polls the files every checkInterval. label is used in logs and defaults to the certificate file's base name. The initial load includes a fixed 100ms delay. The caller must call Close.
+NewKeypairReloader loads the pair once \(returning an error on failure\) and starts a goroutine that polls the files every checkInterval. label is used in logs and defaults to the certificate file's base name. The initial load includes a fixed 100ms delay. WithFileReader replaces os.ReadFile for the first load and each reload. The caller must call Close.
 
 <a name="KeypairReloader.CertAndKeyFiles"></a>
-### func \(\*KeypairReloader\) [CertAndKeyFiles](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L302>)
+### func \(\*KeypairReloader\) [CertAndKeyFiles](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L307>)
 
 ```go
 func (k *KeypairReloader) CertAndKeyFiles() (string, string)
@@ -287,7 +300,7 @@ func (k *KeypairReloader) CertAndKeyFiles() (string, string)
 CertAndKeyFiles returns the certificate and key file paths being watched.
 
 <a name="KeypairReloader.Close"></a>
-### func \(\*KeypairReloader\) [Close](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L328>)
+### func \(\*KeypairReloader\) [Close](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L333>)
 
 ```go
 func (k *KeypairReloader) Close() error
@@ -296,7 +309,7 @@ func (k *KeypairReloader) Close() error
 Close waits for an active reload, then signals the polling goroutine to stop without waiting for that goroutine to exit. It is nil\-safe and returns an error on a second call.
 
 <a name="KeypairReloader.GetClientCertificateFunc"></a>
-### func \(\*KeypairReloader\) [GetClientCertificateFunc](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L280>)
+### func \(\*KeypairReloader\) [GetClientCertificateFunc](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L285>)
 
 ```go
 func (k *KeypairReloader) GetClientCertificateFunc() func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
@@ -305,7 +318,7 @@ func (k *KeypairReloader) GetClientCertificateFunc() func(*tls.CertificateReques
 GetClientCertificateFunc returns a function suitable for tls.Config.GetClientCertificate that serves the current pair. It returns an error if the pair has expired.
 
 <a name="KeypairReloader.GetKeypairFunc"></a>
-### func \(\*KeypairReloader\) [GetKeypairFunc](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L269>)
+### func \(\*KeypairReloader\) [GetKeypairFunc](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L274>)
 
 ```go
 func (k *KeypairReloader) GetKeypairFunc() func(*tls.ClientHelloInfo) (*tls.Certificate, error)
@@ -314,7 +327,7 @@ func (k *KeypairReloader) GetKeypairFunc() func(*tls.ClientHelloInfo) (*tls.Cert
 GetKeypairFunc returns a function suitable for tls.Config.GetCertificate that serves the current pair or returns an error if it has expired.
 
 <a name="KeypairReloader.Keypair"></a>
-### func \(\*KeypairReloader\) [Keypair](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L290>)
+### func \(\*KeypairReloader\) [Keypair](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L295>)
 
 ```go
 func (k *KeypairReloader) Keypair() *tls.Certificate
@@ -323,7 +336,7 @@ func (k *KeypairReloader) Keypair() *tls.Certificate
 Keypair returns the current pair, or nil on a nil receiver. It returns nil if the pair has expired.
 
 <a name="KeypairReloader.LoadedAt"></a>
-### func \(\*KeypairReloader\) [LoadedAt](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L313>)
+### func \(\*KeypairReloader\) [LoadedAt](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L318>)
 
 ```go
 func (k *KeypairReloader) LoadedAt() time.Time
@@ -332,7 +345,7 @@ func (k *KeypairReloader) LoadedAt() time.Time
 LoadedAt returns the UTC time of the last successful load.
 
 <a name="KeypairReloader.LoadedCount"></a>
-### func \(\*KeypairReloader\) [LoadedCount](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L321>)
+### func \(\*KeypairReloader\) [LoadedCount](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L326>)
 
 ```go
 func (k *KeypairReloader) LoadedCount() uint32
@@ -341,7 +354,7 @@ func (k *KeypairReloader) LoadedCount() uint32
 LoadedCount returns the number of successful loads, including the first.
 
 <a name="KeypairReloader.OnReload"></a>
-### func \(\*KeypairReloader\) [OnReload](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L127>)
+### func \(\*KeypairReloader\) [OnReload](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L132>)
 
 ```go
 func (k *KeypairReloader) OnReload(f OnReloadFunc) *KeypairReloader
@@ -350,7 +363,7 @@ func (k *KeypairReloader) OnReload(f OnReloadFunc) *KeypairReloader
 OnReload registers a handler called after each reload that changed the certificate file's modification time. A nil handler is ignored.
 
 <a name="KeypairReloader.Reload"></a>
-### func \(\*KeypairReloader\) [Reload](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L143>)
+### func \(\*KeypairReloader\) [Reload](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L148>)
 
 ```go
 func (k *KeypairReloader) Reload() error
@@ -359,12 +372,34 @@ func (k *KeypairReloader) Reload() error
 Reload synchronously re\-reads the pair from disk, retrying up to three times with a 100ms sleep before each attempt outside the write lock, and notifies OnReload handlers if the certificate's mtime changed. If another Reload is in progress, it waits for that one and then loads again, so a nil return means the pair was read after the call started. On failure the previous pair is kept. Reload returns an error after Close.
 
 <a name="OnReloadFunc"></a>
-## type [OnReloadFunc](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L28>)
+## type [OnReloadFunc](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/reloader.go#L29>)
 
 OnReloadFunc is invoked, in its own goroutine, with the newly loaded certificate each time the certificate file's modification time changes.
 
 ```go
 type OnReloadFunc func(pair *tls.Certificate)
 ```
+
+<a name="Option"></a>
+## type [Option](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/options.go#L21>)
+
+Option changes how the functions of this package load files.
+
+```go
+type Option func(*options)
+```
+
+<a name="WithFileReader"></a>
+### func [WithFileReader](<https://github.com/effective-security/porto/blob/main/pkg/tlsconfig/options.go#L42>)
+
+```go
+func WithFileReader(reader FileReader) Option
+```
+
+WithFileReader reads the certificate, the key, the CA files and the OCSP staple with reader in place of os.ReadFile, at each reload too. A service uses it to refuse what it does not want to read, such as a pipe, a device or a file that is too long, as the file is opened: a check of the name before the call does not see a file that is replaced after it.
+
+An error of the reader is returned, also for the staple, unless it matches fs.ErrNotExist. Without a reader, or with a nil one, a staple that cannot be read is ignored whatever the cause.
+
+The files are still expected on disk under their names: KeypairReloader takes the modification times of the certificate and the key with os.Stat, which does not open them. A pair that only reader has is loaded again once an hour or by Reload, and OnReload handlers do not run for it.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

@@ -329,6 +329,16 @@ func WithHost(host string) ClientOption {
 	})
 }
 
+// WithTLSFileReader is a ClientOption that reads the files of
+// ClientConfig.TLS with reader in place of os.ReadFile; see
+// tlsconfig.WithFileReader. Only New takes options: a client of a Factory,
+// LoadClient or Default reads the files with os.ReadFile.
+func WithTLSFileReader(reader tlsconfig.FileReader) ClientOption {
+	return optionFunc(func(c *Client) {
+		c.tlsFileReader = reader
+	})
+}
+
 // WithBeforeSendRequest is a ClientOption that installs a hook
 // to modify the request before it's sent.
 func WithBeforeSendRequest(hook BeforeSendRequest) ClientOption {
@@ -378,6 +388,9 @@ type Client struct {
 	token          credentials.Token
 	callerIdentity credentials.CallerIdentity
 
+	// tlsFileReader reads the files of Config.TLS in New; nil is os.ReadFile
+	tlsFileReader tlsconfig.FileReader
+
 	// configErr is set when WithTLS or WithDNSServer could not change the
 	// transport; New and Do return it until WithTransport replaces the
 	// transport.
@@ -419,19 +432,6 @@ func New(cfg ClientConfig, opts ...ClientOption) (*Client, error) {
 		WithHost(cfg.Host),
 	}
 
-	var tlscfg *tls.Config
-	if cfg.TLS != nil {
-		var err error
-		tlscfg, err = tlsconfig.NewClientTLSFromFiles(
-			cfg.TLS.CertFile,
-			cfg.TLS.KeyFile,
-			cfg.TLS.TrustedCAFile,
-		)
-		if err != nil {
-			return nil, errors.WithMessagef(err, "failed to load TLS config")
-		}
-	}
-
 	if cfg.Request != nil {
 		pol := DefaultPolicy()
 		pol.RequestTimeout = cmp.Or(cfg.Request.Timeout, pol.RequestTimeout)
@@ -452,6 +452,21 @@ func New(cfg ClientConfig, opts ...ClientOption) (*Client, error) {
 
 	for _, opt := range dopts {
 		opt.applyOption(c)
+	}
+
+	// after the options, which can have the reader of the files
+	var tlscfg *tls.Config
+	if cfg.TLS != nil {
+		var err error
+		tlscfg, err = tlsconfig.NewClientTLSFromFiles(
+			cfg.TLS.CertFile,
+			cfg.TLS.KeyFile,
+			cfg.TLS.TrustedCAFile,
+			tlsconfig.WithFileReader(c.tlsFileReader),
+		)
+		if err != nil {
+			return nil, errors.WithMessagef(err, "failed to load TLS config")
+		}
 	}
 	if c.configErr == nil && tlscfg != nil && !c.tlsSet {
 		c.WithTLS(tlscfg)

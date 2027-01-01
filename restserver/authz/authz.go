@@ -160,8 +160,8 @@ var defaultGrpcRoleMapper = func(ctx context.Context) identity.Identity {
 
 // New builds a Provider from cfg with the default role mappers. Each
 // Config.Allow entry must be "${path}:${role}[,${role}...]", otherwise an
-// error is returned. cfg must not be nil. Paths that do not start with "/"
-// panic.
+// error is returned, as it is for a path that does not start with "/". cfg
+// must not be nil.
 func New(cfg *Config) (*Provider, error) {
 	az := &Provider{
 		cfg:               cfg,
@@ -170,12 +170,15 @@ func New(cfg *Config) (*Provider, error) {
 	}
 
 	for _, s := range cfg.AllowAny {
+		if !validPath(s) {
+			return nil, errors.Errorf("not valid Authz allow_any path: %q", s)
+		}
 		az.AllowAny(s)
 		logger.KV(xlog.NOTICE, "AllowAny", s)
 	}
 
 	for _, s := range cfg.AllowAnyExact {
-		if !strings.HasPrefix(s, "/") {
+		if !validPath(s) {
 			return nil, errors.Errorf("not valid Authz allow_any_exact path: %q", s)
 		}
 		az.AllowAnyExact(s)
@@ -183,6 +186,9 @@ func New(cfg *Config) (*Provider, error) {
 	}
 
 	for _, s := range cfg.AllowAnyRole {
+		if !validPath(s) {
+			return nil, errors.Errorf("not valid Authz allow_any_role path: %q", s)
+		}
 		az.AllowAnyRole(s)
 		logger.KV(xlog.NOTICE, "AllowAnyRole", s)
 	}
@@ -192,12 +198,21 @@ func New(cfg *Config) (*Provider, error) {
 		if len(parts) != 2 || len(parts[0]) == 0 || len(parts[1]) == 0 {
 			return nil, errors.Errorf("not valid Authz allow configuration: %q", s)
 		}
+		if !validPath(parts[0]) {
+			return nil, errors.Errorf("not valid Authz allow path: %q", parts[0])
+		}
 		logger.KV(xlog.NOTICE, "allow", parts[0], "role", parts[1])
 		roles := strings.Split(parts[1], ",")
 		az.Allow(parts[0], roles...)
 	}
 
 	return az, nil
+}
+
+// validPath reports whether a rule can have the path: the methods that add a
+// rule panic on another one.
+func validPath(path string) bool {
+	return strings.HasPrefix(path, "/")
 }
 
 // treeAtText will return a string of the current configured tree in
@@ -341,7 +356,7 @@ func (c *Provider) AllowAny(path string) {
 // matches when it has the same path segments: an escaped slash is part of a
 // segment, so "/a%2Fb" is not "/a/b". Panics if path does not start with "/".
 func (c *Provider) AllowAnyExact(path string) {
-	if !strings.HasPrefix(path, "/") {
+	if !validPath(path) {
 		panic(fmt.Sprintf("Invalid path supplied to AllowAnyExact %v", path))
 	}
 	// the root of the tree denies what no rule allows
@@ -382,7 +397,7 @@ func (c *Provider) Allow(path string, roles ...string) {
 // walkPath is safe for concurrent use only if create is false, and it has previously
 // been called with create=true
 func (c *Provider) walkPath(path string, create bool) *pathNode {
-	if len(path) == 0 || path[0] != '/' {
+	if !validPath(path) {
 		panic(fmt.Sprintf("Invalid path supplied to walkPath %v", path))
 	}
 	if c.pathRoot == nil {

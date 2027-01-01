@@ -62,6 +62,10 @@ type TLSInfo struct {
 	// configure TLS 1.3 suites.
 	CipherSuites []string
 
+	// FileReader reads the files of this config in place of os.ReadFile, at
+	// each reload too; see tlsconfig.WithFileReader. Nil uses os.ReadFile.
+	FileReader tlsconfig.FileReader
+
 	tlsCfg      *tls.Config
 	tlsReloader *tlsconfig.KeypairReloader
 }
@@ -107,12 +111,49 @@ func (info *TLSInfo) ServerTLSWithReloader() (*tls.Config, error) {
 	}
 
 	// Build into locals: info keeps no state from a failed attempt.
+	cfg, err := info.serverTLS()
+	if err != nil {
+		return nil, err
+	}
+
+	reloader, err := tlsconfig.NewKeypairReloader(
+		"",
+		info.CertFile,
+		info.KeyFile,
+		reloadInterval,
+		tlsconfig.WithFileReader(info.FileReader))
+	if err != nil {
+		return nil, err
+	}
+
+	//  TODO: tlsloader.WithOCSPStaple(cfg.OCSPFile)
+	cfg.GetCertificate = reloader.GetKeypairFunc()
+	// Go skips GetCertificate for clients without SNI when Certificates is set.
+	cfg.Certificates = nil
+
+	info.tlsCfg = cfg
+	info.tlsReloader = reloader
+	return cfg, nil
+}
+
+// Check loads the files and returns the error that ServerTLSWithReloader
+// returns for them, MinVersion and CipherSuites. It starts no reloader and
+// caches nothing, so Config still returns nil after it.
+func (info *TLSInfo) Check() error {
+	_, err := info.serverTLS()
+	return err
+}
+
+// serverTLS returns the config of the files, MinVersion and CipherSuites,
+// with the certificate as it is now.
+func (info *TLSInfo) serverTLS() (*tls.Config, error) {
 	cfg, err := tlsconfig.NewServerTLSFromFiles(
 		info.CertFile,
 		info.KeyFile,
 		info.TrustedCAFile,
 		info.ClientCAFile,
-		info.ClientAuthType)
+		info.ClientAuthType,
+		tlsconfig.WithFileReader(info.FileReader))
 	if err != nil {
 		return nil, err
 	}
@@ -137,22 +178,5 @@ func (info *TLSInfo) ServerTLSWithReloader() (*tls.Config, error) {
 			"cert", info.CertFile,
 		)
 	}
-
-	reloader, err := tlsconfig.NewKeypairReloader(
-		"",
-		info.CertFile,
-		info.KeyFile,
-		reloadInterval)
-	if err != nil {
-		return nil, err
-	}
-
-	//  TODO: tlsloader.WithOCSPStaple(cfg.OCSPFile)
-	cfg.GetCertificate = reloader.GetKeypairFunc()
-	// Go skips GetCertificate for clients without SNI when Certificates is set.
-	cfg.Certificates = nil
-
-	info.tlsCfg = cfg
-	info.tlsReloader = reloader
 	return cfg, nil
 }

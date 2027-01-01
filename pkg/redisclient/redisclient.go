@@ -5,13 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"io"
-	"net/url"
 	"path"
 	"reflect"
 	"strings"
 	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/effective-security/porto/pkg/internal/redisurl"
 	"github.com/effective-security/porto/pkg/tlsconfig"
 	"github.com/effective-security/xlog"
 	"github.com/redis/go-redis/v9"
@@ -150,6 +150,22 @@ type Config struct {
 	Password string `json:"password,omitempty" yaml:"password,omitempty"`
 }
 
+// Option customizes New and NewRedisClient.
+type Option func(*clientOptions)
+
+type clientOptions struct {
+	// tlsFileReader reads the files of ClientTLS; nil is os.ReadFile
+	tlsFileReader tlsconfig.FileReader
+}
+
+// WithTLSFileReader reads the files of Config.ClientTLS with reader in place
+// of os.ReadFile; see tlsconfig.WithFileReader.
+func WithTLSFileReader(reader tlsconfig.FileReader) Option {
+	return func(o *clientOptions) {
+		o.tlsFileReader = reader
+	}
+}
+
 // ErrNotFound is returned by Get and HGet for a missing key or field.
 var ErrNotFound = errors.New("not found")
 
@@ -178,18 +194,24 @@ var _ Provider = (*RedisClient)(nil)
 // NewRedisClient builds a raw *redis.Client from cfg: the URL is parsed,
 // TLS is configured from ClientTLS files, Password/User override the URL
 // credentials, and maintenance notifications are disabled. Only the server
-// address and database are logged, and a malformed URL is reported without
-// the URL, which may embed a password.
+// address and database are logged, and the error for an address that is
+// refused repeats nothing of it, since it may embed a password.
 // The connection is established lazily.
-func NewRedisClient(cfg *Config) (*redis.Client, error) {
-	options, err := parseURL(cfg.Server)
+func NewRedisClient(cfg *Config, opts ...Option) (*redis.Client, error) {
+	var co clientOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&co)
+		}
+	}
+	options, err := redisurl.Parse(cfg.Server)
 	if err != nil {
 		return nil, err
 	}
 	logger.KV(xlog.INFO, "redis", options.Addr, "db", options.DB)
 
 	if cfg.ClientTLS != nil {
-		options.TLSConfig, err = cfg.ClientTLS.Config()
+		options.TLSConfig, err = cfg.ClientTLS.Config(tlsconfig.WithFileReader(co.tlsFileReader))
 		if err != nil {
 			return nil, errors.WithMessage(err, "redis: client_tls")
 		}
@@ -208,25 +230,10 @@ func NewRedisClient(cfg *Config) (*redis.Client, error) {
 	return redis.NewClient(options), nil
 }
 
-// parseURL parses a redis://, rediss:// or unix:// URL. A malformed URL is
-// reported with the url.Parse reason but not the URL itself, which may
-// embed a password.
-func parseURL(server string) (*redis.Options, error) {
-	options, err := redis.ParseURL(server)
-	if err != nil {
-		var uerr *url.Error
-		if errors.As(err, &uerr) {
-			err = uerr.Err
-		}
-		return nil, errors.WithMessage(err, "invalid redis address")
-	}
-	return options, nil
-}
-
 // New creates a root RedisClient (no prefix) from cfg. The returned client
 // owns the connection: its Close closes it.
-func New(cfg *Config) (*RedisClient, error) {
-	rc, err := NewRedisClient(cfg)
+func New(cfg *Config, opts ...Option) (*RedisClient, error) {
+	rc, err := NewRedisClient(cfg, opts...)
 	if err != nil {
 		return nil, err
 	}

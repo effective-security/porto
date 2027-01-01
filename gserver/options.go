@@ -3,6 +3,7 @@ package gserver
 import (
 	"net/http"
 
+	"github.com/effective-security/porto/pkg/tlsconfig"
 	"github.com/effective-security/xpki/v2/jwt/dpop"
 	"google.golang.org/grpc"
 )
@@ -72,6 +73,15 @@ func WithDPoPReplayCache(cache dpop.ReplayCache) Option {
 	})
 }
 
+// WithTLSFileReader reads the files of Config.ServerTLS (the certificate, the
+// key, the CA files and the OCSP staple) with reader in place of os.ReadFile,
+// at each reload too; see tlsconfig.WithFileReader.
+func WithTLSFileReader(reader tlsconfig.FileReader) Option {
+	return newFuncOption(func(o *options) {
+		o.tlsFileReader = reader
+	})
+}
+
 type options struct {
 	handlers       []Middleware
 	unary          []grpc.UnaryServerInterceptor
@@ -80,6 +90,8 @@ type options struct {
 	maxSendMsgSize int
 	// dpopReplayCache records the accepted DPoP proofs
 	dpopReplayCache dpop.ReplayCache
+	// tlsFileReader reads the files of ServerTLS; nil is os.ReadFile
+	tlsFileReader tlsconfig.FileReader
 }
 
 type funcOption struct {

@@ -54,6 +54,28 @@
   under either key.
   Tokens of the first kind that an earlier version revoked have to be revoked
   again.
+- `authz.New`, and so `gserver.Start`, returns an error for a path in
+  `allow`, `allow_any` or `allow_any_role` that does not start with `/`
+  (P-113). It panicked, except for `allow_any_exact`. The methods of
+  `Provider` still panic.
+- `gserver.Start` returns an error for a nil `Config`, where it panicked, and
+  refuses a listen address without a port, or with one over 65535, before it
+  opens any address. It also refuses one that is not of the form
+  `scheme://host:port`: with `http:/127.0.0.1:8080` the server listened on
+  every interface, on a port that the system chose, and with an empty entry
+  too. Use `http://` or `http://:0` to ask for that. The errors name the entry
+  by its index in `listen_urls` and do not repeat it, since a URL can have
+  credentials; the texts for an `https` address without `server_tls` and for
+  an unsupported scheme are new. The error of the system for an address that
+  cannot be opened still has its host and port, or the path of its socket.
+- `cache.NewRedisProvider` and `redisclient.New` return an error for a pool
+  option of the address that does not fit an int32, such as
+  `pool_size=9223372036854775807`, for which go-redis panics (P-114).
+- The error of both for an address that is refused repeats no part of it
+  (P-114). A password that is not escaped as a URL needs is parsed as the
+  port, the path or an option, and the error repeated it. The texts change:
+  `invalid redis address: it is not a valid URL`, and others that name the
+  part or the option.
 
 ## Breaking changes (authorization of escaped slashes)
 
@@ -284,6 +306,23 @@ for {
   for that path.
 - `tlsconfig.ClientTLS` holds the TLS settings of a client configuration and
   builds the `tls.Config`.
+- `tlsconfig.WithFileReader` reads the certificate, the key, the CA files and
+  the OCSP staple with a reader of the caller in place of `os.ReadFile`, at
+  each reload too, so that a service can refuse a pipe, a device or a file
+  that is too long as it is opened. Every function of `pkg/tlsconfig` that
+  loads files takes it, as does `ClientTLS.Config`. It is the field
+  `FileReader` of `transport.TLSInfo`, and the option `WithTLSFileReader` of
+  `gserver.Start`, `cache.NewRedisProvider`, `redisclient.New`,
+  `redisclient.NewRedisClient` and `retriable.New`. With a reader, a staple
+  that cannot be read is an error unless it does not exist; without one
+  nothing changes. These functions have a new variadic parameter: calls
+  compile as before, and a function value of the old type does not.
+- Checks for a dry run, with the code and the errors of the start, that open
+  no address, start no goroutine and register nothing: `gserver.Check` (the
+  listen addresses, the files of `server_tls`, `identity_map` and `authz`),
+  `appinit.CheckMetrics` (the providers) and `cache.CheckRedis` (the address
+  with its options, and `client_tls`). `transport.TLSInfo.Check` checks the
+  TLS settings alone.
 
 - Server-side request deadline: `limits.Timeouts.Handler` (`timeouts.handler`
   in the `gserver` and `prometheus` YAML blocks; `WithTimeouts` for

@@ -30,6 +30,9 @@
 //		defer mc.Close()
 //	}
 //
+// A dry run calls CheckMetrics in place of Metrics: it refuses the same
+// providers and opens, starts and registers nothing.
+//
 // Metrics and Logs mutate process-global state (xlog formatter, the global
 // metrics sink, the default Prometheus registry) and are meant to be called
 // once per process. Metrics also registers an xlog error hook that counts

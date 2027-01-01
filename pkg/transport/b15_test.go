@@ -319,6 +319,7 @@ func TestServerTLSWithReloaderExpiredCertificate(t *testing.T) {
 	for range 2 {
 		cfg, err := info.ServerTLSWithReloader()
 		require.EqualError(t, err, "tls: certificate has expired")
+		require.EqualError(t, info.Check(), "tls: certificate has expired")
 		assert.Nil(t, cfg)
 		assert.Nil(t, info.Config())
 		assert.Nil(t, info.tlsReloader)

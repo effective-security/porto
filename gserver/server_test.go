@@ -354,7 +354,7 @@ func TestStartConfigurationErrors(t *testing.T) {
 			listenURLs: func(addr string) []string {
 				return []string{"http://" + addr, "ftp://" + addr}
 			},
-			wantErr: `unsupported URL scheme "ftp"`,
+			wantErr: "listen_urls[1] has an unsupported scheme: use http, https, unix or unixs",
 		},
 		{
 			name: "invalid authz rule",

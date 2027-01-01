@@ -44,6 +44,7 @@ Both listeners return Accept errors of the wrapped listener to the caller unchan
 - [func NewKeepAliveListener\(l net.Listener, scheme string, tlscfg \*tls.Config\) \(net.Listener, error\)](<#NewKeepAliveListener>)
 - [func NewTLSListener\(l net.Listener, tlsinfo \*TLSInfo\) \(net.Listener, error\)](<#NewTLSListener>)
 - [type TLSInfo](<#TLSInfo>)
+  - [func \(info \*TLSInfo\) Check\(\) error](<#TLSInfo.Check>)
   - [func \(info \*TLSInfo\) Close\(\)](<#TLSInfo.Close>)
   - [func \(info \*TLSInfo\) Config\(\) \*tls.Config](<#TLSInfo.Config>)
   - [func \(info \*TLSInfo\) Empty\(\) bool](<#TLSInfo.Empty>)
@@ -72,7 +73,7 @@ NewTLSListener wraps l so that every accepted connection is TLS\-handshaked in i
 An Accept error of l other than net.ErrClosed does not stop the listener: it is returned unchanged by the next Accept call, so the caller decides whether to retry \(net/http and grpc back off on temporary errors such as EMFILE\), and accepting continues after it. A wrapped listener that reports its closure with another error, such as a cmux listener, keeps the accept loop running until Close; net/http and grpc close the listener when such an error stops them.
 
 <a name="TLSInfo"></a>
-## type [TLSInfo](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L26-L67>)
+## type [TLSInfo](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L26-L71>)
 
 TLSInfo is the file\-based TLS configuration of a server listener. ServerTLSWithReloader builds and caches the tls.Config; Close releases the reloader. It is not safe for concurrent use while being initialized.
 
@@ -117,12 +118,25 @@ type TLSInfo struct {
     // list has no effect unless MinVersion is tls.VersionTLS12: Go does not
     // configure TLS 1.3 suites.
     CipherSuites []string
+
+    // FileReader reads the files of this config in place of os.ReadFile, at
+    // each reload too; see tlsconfig.WithFileReader. Nil uses os.ReadFile.
+    FileReader tlsconfig.FileReader
     // contains filtered or unexported fields
 }
 ```
 
+<a name="TLSInfo.Check"></a>
+### func \(\*TLSInfo\) [Check](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L142>)
+
+```go
+func (info *TLSInfo) Check() error
+```
+
+Check loads the files and returns the error that ServerTLSWithReloader returns for them, MinVersion and CipherSuites. It starts no reloader and caches nothing, so Config still returns nil after it.
+
 <a name="TLSInfo.Close"></a>
-### func \(\*TLSInfo\) [Close](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L82>)
+### func \(\*TLSInfo\) [Close](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L86>)
 
 ```go
 func (info *TLSInfo) Close()
@@ -131,7 +145,7 @@ func (info *TLSInfo) Close()
 Close stops the certificate reloader and drops the cached tls.Config. It is safe to call when ServerTLSWithReloader was never called.
 
 <a name="TLSInfo.Config"></a>
-### func \(\*TLSInfo\) [Config](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L94>)
+### func \(\*TLSInfo\) [Config](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L98>)
 
 ```go
 func (info *TLSInfo) Config() *tls.Config
@@ -140,7 +154,7 @@ func (info *TLSInfo) Config() *tls.Config
 Config returns the tls.Config built by ServerTLSWithReloader, or nil if it has not been called \(or after Close\).
 
 <a name="TLSInfo.Empty"></a>
-### func \(\*TLSInfo\) [Empty](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L76>)
+### func \(\*TLSInfo\) [Empty](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L80>)
 
 ```go
 func (info *TLSInfo) Empty() bool
@@ -149,7 +163,7 @@ func (info *TLSInfo) Empty() bool
 Empty reports whether CertFile or KeyFile is missing, i.e. TLS cannot be served.
 
 <a name="TLSInfo.ServerTLSWithReloader"></a>
-### func \(\*TLSInfo\) [ServerTLSWithReloader](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L104>)
+### func \(\*TLSInfo\) [ServerTLSWithReloader](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L108>)
 
 ```go
 func (info *TLSInfo) ServerTLSWithReloader() (*tls.Config, error)
@@ -158,7 +172,7 @@ func (info *TLSInfo) ServerTLSWithReloader() (*tls.Config, error)
 ServerTLSWithReloader builds \(once\) and returns the server tls.Config from the files, applies MinVersion and CipherSuites, and installs a KeypairReloader polling every 5 minutes as GetCertificate. It returns an error if the certificate has already expired, or if MinVersion is TLS 1.2 and the certificate is ML\-DSA. Subsequent calls return the cached config. A call that fails caches nothing, so a later call loads the files again.
 
 <a name="TLSInfo.String"></a>
-### func \(\*TLSInfo\) [String](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L70>)
+### func \(\*TLSInfo\) [String](<https://github.com/effective-security/porto/blob/main/pkg/transport/tls.go#L74>)
 
 ```go
 func (info *TLSInfo) String() string
